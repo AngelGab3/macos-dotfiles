@@ -19,6 +19,6 @@ gui:
     defaultFgColor:
       - "#282930"
 git:
-  pagers:
+  diffRenderers:
     - colorArg: always
-      pager: delta --light --paging=never --syntax-theme=ansi
+      command: delta --light --paging=never --syntax-theme=ansi
