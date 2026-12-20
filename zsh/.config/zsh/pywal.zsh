@@ -28,3 +28,5 @@ typeset -g POWERLEVEL9K_PROMPT_CHAR_ERROR_{VIINS,VICMD,VIVIS,VIOWR}_FOREGROUND=1
 alias walnext="$HOME/Scripts/set_wallpaper.sh"
 alias readmode="$HOME/Scripts/toggle_reading_mode.sh"
 alias pomo="$HOME/Scripts/pomodoro.py"
+alias desktop-hide="defaults write com.apple.finder CreateDesktop -bool false && killall Finder"
+alias desktop-show="defaults write com.apple.finder CreateDesktop -bool true && killall Finder"
