@@ -1,4 +1,4 @@
-# 🏛️ Dotfiles | macOS + AeroSpace
+# Dotfiles | macOS + AeroSpace
 
 <div align="center">
   <!-- <img src="assets/desktop.png" alt="Desktop Preview" width="100%"> -->
@@ -6,7 +6,7 @@
   <p><i>"Minimalismo funcional, precisión en teclado y estética adaptativa en macOS."</i></p>
 </div>
 
-## 📜 Filosofía y Entorno
+## Filosofía y Entorno
 
 Configuración modular de macOS orientada al uso intensivo del teclado y gestionada con **GNU Stow**. Diseñada para mantener un flujo de trabajo limpio, sin distracciones, con rendimiento nativo (sin desactivar SIP) y una estética unificada **Sequoia Monochrome Light** sincronizada vía **Pywal16**.
 
@@ -19,7 +19,7 @@ Configuración modular de macOS orientada al uso intensivo del teclado y gestion
 
 ---
 
-## 🛠️ Tech Stack
+## Tech Stack
 
 | Componente | Herramienta | Detalles |
 | :--- | :--- | :--- |
@@ -39,14 +39,14 @@ Configuración modular de macOS orientada al uso intensivo del teclado y gestion
 
 ---
 
-## ✨ Características Principales
+## Características Principales
 
-### 🎨 Motor de Wallpapers y Paleta Unificada (`set_wallpaper.sh`)
+### Motor de Wallpapers y Paleta Unificada (`set_wallpaper.sh`)
 * Rota imágenes (`.png`, `.jpg`, `.jpeg`) ubicadas en `~/Pictures/wallpapers/` guardando el estado en `~/.last_wallpaper`.
 * Aplica por defecto el esquema bloqueado **Sequoia Monochrome Light** (`wal/.config/wal/colorschemes/light/sequoia-monochrome-light.json`) o extrae una paleta clara dinámica a partir del fondo ejecutando `~/Scripts/set_wallpaper.sh --dynamic`.
 * Propaga los cambios al instante en todos los escritorios y monitores, **Kitty** (`SIGUSR1`), **JankyBorders**, **Neovim** (`SIGUSR1`), **`btop`** (`~/.config/btop/themes/pywal.theme`) y **Übersicht**.
 
-### 🪟 Dock *Liquid Glass* y Widgets de Escritorio (Übersicht)
+### Dock *Liquid Glass* y Widgets de Escritorio (Übersicht)
 * **`sequoia-dock.widget`** — dock flotante en la parte inferior central sincronizado con `~/.cache/wal/colors-ubersicht.json`; al pasar el cursor sobre cada módulo se despliega su tarjeta hacia arriba:
   * **Enfoque:** temporizador Pomodoro interactivo (`pomodoro.py`), reloj, interruptor de Modo Lectura y acceso rápido a `agy`.
   * **Agenda:** próximos eventos de macOS Calendar / Notion Calendar y tareas pendientes de `~/Notes/diario/`.
@@ -56,25 +56,25 @@ Configuración modular de macOS orientada al uso intensivo del teclado y gestion
   * **Sistema:** IP local (clic para copiar), dispositivos USB-MIDI (CoreMIDI + botón **Piano**), puertos Serial (ESP32/Arduino), gráficas SVG en vivo de CPU/RAM, barra de espacio en disco y herramientas activas.
 * **`quick-folders.widget`** — panel en la esquina superior derecha con las 5 carpetas más usadas combinando `zoxide` y carpetas recientes de `~/Documents` y `~/Notes` (clic para abrir en Finder, botón `>_` al hover para abrir en Kitty).
 
-### 🌑 Modo Lectura Nativo (Blanco y Negro)
+### Modo Lectura Nativo (Blanco y Negro)
 * `~/Scripts/toggle_reading_mode.sh` activa o desactiva el filtro de escala de grises a nivel de sistema mediante `MediaAccessibility`, `UniversalAccess` y `CoreGraphics`.
 * Admite los argumentos `toggle`, `on`, `off` y `status`, e incluye notificaciones nativas de macOS.
 
-### 📐 Flujo Académico: Typst, Obsidian y Puente iPad (Kandly)
+### Flujo Académico: Typst, Obsidian y Puente iPad (Kandly)
 * **Typst + Neovim:** `tinymist` compila automáticamente el PDF al guardar y `<leader>t` abre la vista previa en **Sioyek** o **Skim** (con soporte de `typst-preview.nvim`).
 * **Obsidian (`obsidian.nvim`):** dos bóvedas configuradas (`personal` en `~/Notes` con notas diarias en `diario/` y `templates/`, y `kandly` en `~/Documents/My_notes/vault`), con `<leader>kp` para abrir el PDF hermano en Skim.
 * **Puente Apple Pencil en vivo (`kandly.lua`):** inserta trazos capturados desde el iPad directamente en la posición del cursor de Neovim en formato **LaTeX** (`<leader>kl`), **TikZ** (`<leader>kt`) o **SVG** (`<leader>ks`), complementado con recortes OCR (`Alt + M`) y dictado (`Alt + Shift + M`).
 
-### 🍅 Gestión de Tiempo (Pomodoro)
+### Gestión de Tiempo (Pomodoro)
 * Script autónomo en Python (`~/Scripts/pomodoro.py`) con ciclos de 25 / 5 / 15 minutos (descanso largo cada 4 ciclos) y notificaciones nativas de macOS.
 * Controlable desde terminal (`pomo status|toggle|skip|reset`) o directamente desde el módulo **Enfoque** del dock.
 
-### ⚡ Asistente y Flujo de Terminal (Zsh + Antigravity CLI)
+### Asistente y Flujo de Terminal (Zsh + Antigravity CLI)
 * Prompt **Powerlevel10k** ajustado a fondo claro (`#edeef2`), resaltado de sintaxis y autosugerencias en tonos pizarra de alto contraste.
 * Integración directa con **`zoxide`**, **`fzf`** y helpers listos para IA en terminal (`agy`, `ask`, `gdiff`).
 
 <!--
-## 🖼️ Galería
+## Galería
 <table align="center">
   <tr>
     <td width="50%"><img src="assets/desktop-light.png" alt="Sequoia Monochrome Light"></td>
@@ -85,7 +85,7 @@ Configuración modular de macOS orientada al uso intensivo del teclado y gestion
 
 ---
 
-## 📦 Instalación
+## Instalación
 
 Este repositorio utiliza **GNU Stow** para crear enlaces simbólicos limpios hacia `~`.
 
@@ -137,7 +137,7 @@ open -a AeroSpace
 
 ---
 
-## ⌨️ Atajos de Teclado y Comandos
+## Atajos de Teclado y Comandos
 
 ### AeroSpace (Sistema y Ventanas)
 
@@ -189,7 +189,7 @@ open -a AeroSpace
 
 ---
 
-## 📂 Estructura del Repositorio
+## Estructura del Repositorio
 
 ```text
 .
