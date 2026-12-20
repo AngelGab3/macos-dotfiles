@@ -34,6 +34,30 @@ alias desktop-hide="defaults write com.apple.finder CreateDesktop -bool false &&
 alias desktop-show="defaults write com.apple.finder CreateDesktop -bool true && killall Finder"
 alias lg="lazygit"
 alias piano="uv run --project $HOME/Documents/piano-studio piano-studio"
+alias ag="agy"
+alias ai="agy"
+
+# Antigravity CLI helpers (Sequoia terminal workflow)
+ask() {
+  if [[ $# -eq 0 ]]; then
+    echo "Uso: ask <pregunta>" >&2
+    return 1
+  fi
+  agy -p "$*"
+}
+
+gdiff() {
+  local diff_out
+  diff_out=$(git diff)
+  if [[ -z "$diff_out" ]]; then
+    diff_out=$(git diff --staged)
+  fi
+  if [[ -z "$diff_out" ]]; then
+    echo "No hay cambios en git diff ni en staged." >&2
+    return 1
+  fi
+  print -r -- "$diff_out" | agy -p "Revisa este git diff de forma concisa en español: posibles bugs, mejoras y resumen breve."
+}
 
 # Modern terminal integrations
 command -v zoxide >/dev/null 2>&1 && eval "$(zoxide init zsh)"

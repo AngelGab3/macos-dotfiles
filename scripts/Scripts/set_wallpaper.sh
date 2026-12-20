@@ -86,13 +86,18 @@ if [ -f "$HOME/.cache/wal/colors-borders.sh" ] && pgrep -x borders >/dev/null 2>
     # shellcheck disable=SC1091
     source "$HOME/.cache/wal/colors-borders.sh"
     if command -v borders >/dev/null 2>&1; then
-        borders active_color="$ACTIVE_COLOR" inactive_color="$INACTIVE_COLOR" width=3.0 2>/dev/null || true
+        borders active_color="$ACTIVE_COLOR" inactive_color="$INACTIVE_COLOR" width=3.0 blacklist="Calendario,Calendar,Übersicht,Uebersicht" 2>/dev/null || true
     fi
 fi
 
 # 7. Signal open Neovim instances to refresh Pywal colors
 pkill -USR1 nvim 2>/dev/null || true
 
-# 8. macOS Notification
+# 8. Refresh Übersicht desktop widgets if running (matches both NFC/NFD process names)
+if pgrep -fi "bersicht\.app" >/dev/null 2>&1; then
+    osascript -e 'tell application id "tracesOf.Uebersicht" to refresh' >/dev/null 2>&1 || true
+fi
+
+# 9. macOS Notification
 WALLPAPER_NAME=$(basename "$ABSOLUTE_WALLPAPER")
 osascript -e "display notification \"Wallpaper: $WALLPAPER_NAME\" with title \"Aesthetics Updated\"" >/dev/null 2>&1 || true

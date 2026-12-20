@@ -15,4 +15,5 @@ exec /opt/homebrew/bin/borders \
     width=3.0 \
     hidpi=on \
     active_color="$ACTIVE_COLOR" \
-    inactive_color="$INACTIVE_COLOR"
+    inactive_color="$INACTIVE_COLOR" \
+    blacklist="Calendario,Calendar,Übersicht,Uebersicht"
