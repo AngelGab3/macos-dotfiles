@@ -1,67 +1,212 @@
-# Dotfiles macOS | AeroSpace + Pywal16
+# 🏛️ Dotfiles | macOS + AeroSpace
 
-Adaptación modular para macOS (Apple Silicon) inspirada en [RoshTzsche/dotfiles](https://github.com/RoshTzsche/dotfiles), gestionada con **GNU Stow**.
+<div align="center">
+  <!-- <img src="assets/desktop.png" alt="Desktop Preview" width="100%"> -->
+  <br>
+  <p><i>"Minimalismo funcional, precisión en teclado y estética adaptativa en macOS."</i></p>
+</div>
 
-## Stack
+## 📜 Filosofía y Entorno
 
-| Componente | Linux (Referencia) | macOS (Este repo) |
+Configuración modular de macOS orientada al uso intensivo del teclado y gestionada con **GNU Stow**. Diseñada para mantener un flujo de trabajo limpio, sin distracciones, con rendimiento nativo (sin desactivar SIP) y una estética unificada **Sequoia Monochrome Light** sincronizada vía **Pywal16**.
+
+* **Arquitectura:** Apple Silicon (macOS)
+* **Window Manager:** AeroSpace (tiling automático, sin desactivar SIP)
+* **Bordes:** JankyBorders (`borders`, estilo redondeado sincronizado con Pywal16)
+* **Colores:** Pywal16 (paleta *Sequoia Monochrome Light* por defecto o extracción dinámica con `--dynamic`)
+* **Tipografía:** JetBrainsMono Nerd Font (terminal y editor) · SF Pro (widgets de escritorio)
+* **Gestión:** GNU Stow (paquetes modulares con symlinks hacia `~`)
+
+---
+
+## 🛠️ Tech Stack
+
+| Componente | Herramienta | Detalles |
 | :--- | :--- | :--- |
-| **Tiling WM** | Hyprland | **AeroSpace** (sin desactivar SIP) |
-| **Bordes** | Hyprland borders | **JankyBorders** (`borders`) |
-| **Colores dinámicos** | Pywal | **Pywal16** (`wal`) |
-| **Terminal** | Kitty | **Kitty** |
-| **Launcher** | Rofi / Wofi | **Raycast** |
-| **Editor / Notas / PDF** | Neovim + Obsidian + Typst + Zathura | **LazyVim** + `pywal.nvim` + `obsidian.nvim` + `tinymist` + **Skim** |
-| **Monitor & Info** | `btop` + `fastfetch` | **`btop`** (tema Pywal) + **`fastfetch`** |
-| **Shell** | Fish | **Zsh** (Powerlevel10k, `zoxide`, `fzf`, `autosuggestions`, `syntax-highlighting`) |
-| **Git & GitHub** | — | **`gh`** + **`lazygit`** (`lg` / `Espacio + g g`) + **`delta`** |
-| **Modo lectura** | Shader GLSL E-Ink | Escala de grises nativa vía CoreGraphics (`CGDisplayForceToGray`) |
+| **Tiling WM** | **AeroSpace** | Layout `tiles` automático, 10 workspaces, modo resize y gaps mínimos (`6px` / `8px`) |
+| **Bordes** | **JankyBorders** | Bordes redondeados (`3.0px`, HiDPI) actualizados en vivo desde Pywal16 |
+| **Colores dinámicos** | **Pywal16** (`wal`) | Paleta *Sequoia Monochrome Light* o generación dinámica desde el wallpaper |
+| **Terminal** | **Kitty** | Acelerada por GPU, transparencia (`0.88`) + blur (`24`), control remoto y recarga vía `SIGUSR1` |
+| **Shell** | **Zsh** | Powerlevel10k, `zoxide`, `fzf`, `zsh-autosuggestions`, `zsh-syntax-highlighting` |
+| **Launcher** | **Raycast** | Lanzador rápido de aplicaciones y comandos |
+| **Editor** | **Neovim (LazyVim)** | `pywal.nvim`, `obsidian.nvim`, `tinymist`, `typst-preview.nvim` y puente `kandly` |
+| **Escritura & PDF** | **Obsidian + Typst + Skim** | Notas Markdown/Zettelkasten, compilación automática al guardar en `.typ` y vista en Skim / Sioyek |
+| **Widgets de escritorio** | **Übersicht** | Dock inferior flotante *Liquid Glass* (`sequoia-dock`) y accesos rápidos (`quick-folders`) |
+| **Monitorización** | **`btop` + `fastfetch`** | Monitor de sistema con tema Pywal y resumen visual con logo `kitty-direct` |
+| **Git & GitHub** | **`lazygit` + `gh` + `delta`** | Flujo Git en terminal (`lg`) con diffs mejorados |
+| **Asistente CLI** | **Antigravity CLI** (`agy`) | Sesiones interactivas (`agy`/`ag`/`ai`), consultas rápidas (`ask`) y revisión de diffs (`gdiff`) |
+| **Modo Lectura** | **CoreGraphics / UniversalAccess** | Escala de grises nativa sin sobrecarga gráfica (`toggle_reading_mode.sh`) |
 
-## Despliegue con GNU Stow
+---
+
+## ✨ Características Principales
+
+### 🎨 Motor de Wallpapers y Paleta Unificada (`set_wallpaper.sh`)
+* Rota imágenes (`.png`, `.jpg`, `.jpeg`) ubicadas en `~/Pictures/wallpapers/` guardando el estado en `~/.last_wallpaper`.
+* Aplica por defecto el esquema bloqueado **Sequoia Monochrome Light** (`wal/.config/wal/colorschemes/light/sequoia-monochrome-light.json`) o extrae una paleta clara dinámica a partir del fondo ejecutando `~/Scripts/set_wallpaper.sh --dynamic`.
+* Propaga los cambios al instante en todos los escritorios y monitores, **Kitty** (`SIGUSR1`), **JankyBorders**, **Neovim** (`SIGUSR1`), **`btop`** (`~/.config/btop/themes/pywal.theme`) y **Übersicht**.
+
+### 🪟 Dock *Liquid Glass* y Widgets de Escritorio (Übersicht)
+* **`sequoia-dock.widget`** — dock flotante en la parte inferior central sincronizado con `~/.cache/wal/colors-ubersicht.json`; al pasar el cursor sobre cada módulo se despliega su tarjeta hacia arriba:
+  * **Enfoque:** temporizador Pomodoro interactivo (`pomodoro.py`), reloj, interruptor de Modo Lectura y acceso rápido a `agy`.
+  * **Agenda:** próximos eventos de macOS Calendar / Notion Calendar y tareas pendientes de `~/Notes/diario/`.
+  * **Geometry:** seguimiento de `Geometry_and_Physics` (progreso de sesiones `.tex`/`.pdf`, último commit, acceso directo al Roadmap en Neovim y LazyGit).
+  * **Kandly:** estado del worker local (`127.0.0.1:8765`), tarjetas FSRS pendientes, estado del puente iPad/Bonjour (`_kandly._tcp`), últimos cuadernos (abrir `.md` en Neovim o `.pdf` en Skim), recorte `Snip` y liberación de RAM de modelos locales.
+  * **GitHub:** heatmap de contribuciones de 14 semanas (`@AngelGab3`) y lista de hasta 6 repos locales clicables directo hacia LazyGit.
+  * **Sistema:** IP local (clic para copiar), dispositivos USB-MIDI (CoreMIDI + botón **Piano**), puertos Serial (ESP32/Arduino), gráficas SVG en vivo de CPU/RAM, barra de espacio en disco y herramientas activas.
+* **`quick-folders.widget`** — panel en la esquina superior derecha con las 5 carpetas más usadas combinando `zoxide` y carpetas recientes de `~/Documents` y `~/Notes` (clic para abrir en Finder, botón `>_` al hover para abrir en Kitty).
+
+### 🌑 Modo Lectura Nativo (Blanco y Negro)
+* `~/Scripts/toggle_reading_mode.sh` activa o desactiva el filtro de escala de grises a nivel de sistema mediante `MediaAccessibility`, `UniversalAccess` y `CoreGraphics`.
+* Admite los argumentos `toggle`, `on`, `off` y `status`, e incluye notificaciones nativas de macOS.
+
+### 📐 Flujo Académico: Typst, Obsidian y Puente iPad (Kandly)
+* **Typst + Neovim:** `tinymist` compila automáticamente el PDF al guardar y `<leader>t` abre la vista previa en **Sioyek** o **Skim** (con soporte de `typst-preview.nvim`).
+* **Obsidian (`obsidian.nvim`):** dos bóvedas configuradas (`personal` en `~/Notes` con notas diarias en `diario/` y `templates/`, y `kandly` en `~/Documents/My_notes/vault`), con `<leader>kp` para abrir el PDF hermano en Skim.
+* **Puente Apple Pencil en vivo (`kandly.lua`):** inserta trazos capturados desde el iPad directamente en la posición del cursor de Neovim en formato **LaTeX** (`<leader>kl`), **TikZ** (`<leader>kt`) o **SVG** (`<leader>ks`), complementado con recortes OCR (`Alt + M`) y dictado (`Alt + Shift + M`).
+
+### 🍅 Gestión de Tiempo (Pomodoro)
+* Script autónomo en Python (`~/Scripts/pomodoro.py`) con ciclos de 25 / 5 / 15 minutos (descanso largo cada 4 ciclos) y notificaciones nativas de macOS.
+* Controlable desde terminal (`pomo status|toggle|skip|reset`) o directamente desde el módulo **Enfoque** del dock.
+
+### ⚡ Asistente y Flujo de Terminal (Zsh + Antigravity CLI)
+* Prompt **Powerlevel10k** ajustado a fondo claro (`#edeef2`), resaltado de sintaxis y autosugerencias en tonos pizarra de alto contraste.
+* Integración directa con **`zoxide`**, **`fzf`** y helpers listos para IA en terminal (`agy`, `ask`, `gdiff`).
+
+<!--
+## 🖼️ Galería
+<table align="center">
+  <tr>
+    <td width="50%"><img src="assets/desktop-light.png" alt="Sequoia Monochrome Light"></td>
+    <td width="50%"><img src="assets/dock-hover.png" alt="Liquid Glass Dock"></td>
+  </tr>
+</table>
+-->
+
+---
+
+## 📦 Instalación
+
+Este repositorio utiliza **GNU Stow** para crear enlaces simbólicos limpios hacia `~`.
+
+### 1. Clonar el repositorio
 
 ```bash
-cd ~/Documents/Linux
-stow -v -t ~ aerospace borders kitty wal fastfetch scripts zsh nvim lazygit
+git clone https://github.com/AngelGab3/macos-dotfiles.git ~/macos-dotfiles
+cd ~/macos-dotfiles
 ```
 
-Para aplicar el wallpaper y generar la paleta Pywal inicial:
+### 2. Instalar dependencias (Homebrew)
 
 ```bash
+# Herramientas CLI y bordes
+brew install stow neovim fastfetch btop lazygit gh git-delta zoxide fzf \
+  zsh-autosuggestions zsh-syntax-highlighting felixkratz/formulae/borders
+
+# Pywal16
+uv tool install pywal16   # o: pipx install pywal16
+
+# Aplicaciones y fuente
+brew install --cask nikitabobko/tap/aerospace kitty raycast skim uebersicht \
+  font-jetbrains-mono-nerd-font
+```
+
+### 3. Desplegar configuraciones con GNU Stow
+
+```bash
+stow -v -t ~ aerospace borders kitty wal fastfetch scripts zsh nvim lazygit ubersicht
+```
+
+### 4. Aplicar tema inicial y arrancar servicios
+
+```bash
+# Agrega imágenes (.png, .jpg o .jpeg) en ~/Pictures/wallpapers/
 ~/Scripts/set_wallpaper.sh
 brew services restart borders
 open -a AeroSpace
 ```
 
-## Atajos principales
+### 5. Configuración única en macOS
+
+1. **Accesibilidad:** en *Ajustes del Sistema → Privacidad y seguridad → Accesibilidad*, habilita **AeroSpace**.
+2. **Raycast:** abre Raycast una vez para completar la configuración inicial (opcionalmente asigna `Cmd + Space` desactivando el atajo de Spotlight).
+3. **Obsidian:** crea o apunta las bóvedas `~/Notes` (con subcarpetas `diario/` y `templates/`) y `~/Documents/My_notes/vault`.
+4. **Calendario / Notion (opcional):** la primera ejecución de los widgets genera `~/.config/sequoia-widgets/config.json`. Por defecto lee los calendarios sincronizados en macOS Calendar; para añadir feeds `.ics` privados de Notion Calendar o consultar una base de datos directamente, configura:
+   * `ics_urls`: lista de URLs `.ics`
+   * `notion_token` y `notion_database_id`: credenciales de una integración de Notion (opcional)
+
+---
+
+## ⌨️ Atajos de Teclado y Comandos
+
+### AeroSpace (Sistema y Ventanas)
 
 | Atajo | Acción |
 | :--- | :--- |
-| `Alt + Q` | Abrir Kitty |
+| `Alt + Q` | Abrir nueva ventana de Kitty |
 | `Alt + E` | Abrir Finder en `~` |
-| `Alt + W` | Siguiente wallpaper + regenerar colores Pywal en todo el sistema |
+| `Alt + W` | Rotar wallpaper y recargar colores Pywal16 en todo el sistema |
 | `Alt + D` | Activar / desactivar Modo Lectura (escala de grises) |
+| `Alt + G` | Abrir Kitty con Antigravity CLI (`agy`) |
+| `Alt + M` | Recorte de ecuación offline (`kandly-snip`) |
+| `Alt + Shift + M` | Dictado rápido (`kandly-dictate`) |
 | `Alt + F` | Pantalla completa |
 | `Alt + Space` | Alternar ventana flotante / tiling |
-| `Alt + H/J/K/L` | Mover foco (estilo Vim) |
-| `Alt + Shift + H/J/K/L` | Mover ventana |
-| `Alt + 1..9 / 0` | Cambiar de workspace (`一` .. `十`) |
-| `Alt + Shift + 1..9 / 0` | Enviar ventana al workspace |
-| `Alt + R` | Modo redimensionar (`h/j/k/l`, `Enter`/`Esc` para salir) |
-| `Alt + Shift + C` | Recargar AeroSpace |
-| `Leader + t` (en `.typ`) | Abrir PDF compilado con Skim (o Sioyek si está instalado) |
-| `:WalReload` (en Neovim) | Recargar tema Pywal |
+| `Alt + /` | Alternar orientación de tiles (horizontal / vertical) |
+| `Alt + ,` | Alternar layout acordeón (horizontal / vertical) |
+| `Alt + H / J / K / L` | Mover foco entre ventanas (estilo Vim) |
+| `Alt + Shift + H / J / K / L` | Mover ventana activa |
+| `Alt + 1..9 / 0` | Cambiar al workspace `1..10` |
+| `Alt + Shift + 1..9 / 0` | Mover ventana activa al workspace `1..10` |
+| `Alt + R` | Entrar en modo redimensionar (`h/j/k/l`, `Enter` o `Esc` para salir) |
+| `Alt + Shift + C` | Recargar configuración de AeroSpace |
 
-## Wallpapers
+### Neovim (Escritura, Notas y Kandly)
 
-Agrega imágenes `.png`, `.jpg` o `.jpeg` en `~/Pictures/wallpapers/`. Cada vez que ejecutes `Alt + W` o `walnext`, rotará al siguiente wallpaper manteniendo la paleta **Sequoia Monochrome Light** (`wal/.config/wal/colorschemes/light/sequoia-monochrome-light.json`). Si prefieres extraer colores dinámicos claros del wallpaper, usa `~/Scripts/set_wallpaper.sh --dynamic`. Al cambiar, se actualiza:
-- Fondo de todos los escritorios/monitores
-- Kitty (`SIGUSR1`)
-- JankyBorders
-- Neovim (`SIGUSR1`)
-- Tema de `btop` (`~/.config/btop/themes/pywal.theme`)
+| Atajo / Comando | Acción |
+| :--- | :--- |
+| `<leader>t` (en `.typ`) | Abrir PDF compilado con Sioyek o Skim |
+| `<leader>kp` (en `.md`) | Abrir PDF hermano de la nota en Skim |
+| `<leader>ch` (en `.md`) | Marcar / desmarcar checkbox en Obsidian |
+| `<leader>kl` | Capturar ecuación **LaTeX** desde iPad (`:KandlyLatex`) |
+| `<leader>kt` | Capturar diagrama **TikZ** desde iPad (`:KandlyTikz`) |
+| `<leader>ks` | Capturar trazo **SVG** desde iPad (`:KandlySvg`) |
+| `:WalReload` | Recargar paleta Pywal16 manualmente |
 
-## Configuración única recomendada en macOS
+### Aliases y Helpers de Zsh
 
-1. **Permisos de Accesibilidad**: en *Ajustes del Sistema → Privacidad y seguridad → Accesibilidad*, habilita **AeroSpace**.
-2. **Raycast**: abre Raycast una vez para completar la configuración inicial (y opcionalmente asigna `Cmd + Space` desactivando el atajo de Spotlight).
-3. **Notas Obsidian**: la bóveda por defecto apunta a `~/Notes` (con subcarpetas `diario/` y `templates/`).
+| Comando | Descripción |
+| :--- | :--- |
+| `walnext` | Ejecuta `~/Scripts/set_wallpaper.sh` (admite `--dynamic` o `--current`) |
+| `readmode` | Controla el Modo Lectura (`toggle`, `on`, `off`, `status`) |
+| `pomo` | Controla el Pomodoro (`status`, `toggle`, `skip`, `reset`) |
+| `lg` | Abre `lazygit` con el tema configurado |
+| `agy` / `ag` / `ai` | Inicia una sesión interactiva de Antigravity CLI |
+| `ask "<pregunta>"` | Consulta rápida no interactiva (`agy -p`) |
+| `gdiff` | Revisa el `git diff` actual (o staged) en español con `agy` |
+| `piano` | Lanza `piano-studio` vía `uv` |
+| `desktop-hide` / `desktop-show` | Oculta o muestra los iconos del escritorio en Finder |
+
+---
+
+## 📂 Estructura del Repositorio
+
+```text
+.
+├── aerospace/   # Configuración de AeroSpace y atajos de teclado
+├── borders/     # Configuración de JankyBorders (bordersrc)
+├── fastfetch/   # Diseño de fastfetch con logo kitty-direct
+├── kitty/       # Configuración y tema activo de Kitty
+├── lazygit/     # Tema y preferencias de LazyGit
+├── nvim/        # Plugins de LazyVim (pywal, obsidian, typst, kandly)
+├── scripts/     # Scripts de wallpaper, modo lectura, Pomodoro y widgets
+├── ubersicht/   # Widgets sequoia-dock y quick-folders (JSX)
+├── wal/         # Esquema Sequoia Monochrome Light y plantillas Pywal16
+└── zsh/         # Integración de tema, aliases y helpers de terminal
+```
+
+---
+
+<div align="center">
+  <i>by AngelGab3.</i>
+</div>
