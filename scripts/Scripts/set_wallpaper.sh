@@ -74,14 +74,9 @@ if [ -f "$HOME/.cache/wal/colors-borders.sh" ] && pgrep -x borders >/dev/null 2>
     fi
 fi
 
-# 7. Reload SketchyBar
-if command -v sketchybar >/dev/null 2>&1; then
-    sketchybar --reload 2>/dev/null || true
-fi
-
-# 8. Signal open Neovim instances to refresh Pywal colors
+# 7. Signal open Neovim instances to refresh Pywal colors
 pkill -USR1 nvim 2>/dev/null || true
 
-# 9. macOS Notification
+# 8. macOS Notification
 WALLPAPER_NAME=$(basename "$ABSOLUTE_WALLPAPER")
 osascript -e "display notification \"Wallpaper: $WALLPAPER_NAME\" with title \"Aesthetics Updated\"" >/dev/null 2>&1 || true

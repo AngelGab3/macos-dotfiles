@@ -9,19 +9,13 @@ default-root-container-orientation = 'auto'
 
 on-focused-monitor-changed = ['move-mouse monitor-lazy-center']
 
-# Notify SketchyBar when workspace changes
-exec-on-workspace-change = [
-    '/bin/bash', '-c',
-    '/opt/homebrew/bin/sketchybar --trigger aerospace_workspace_change FOCUSED_WORKSPACE=$AEROSPACE_FOCUSED_WORKSPACE'
-]
-
 [gaps]
     inner.horizontal = 6
     inner.vertical = 6
     outer.left = 8
     outer.right = 8
     outer.bottom = 8
-    outer.top = [{ monitor.main = 36 }, 36]
+    outer.top = 8
 
 [mode.main.binding]
     # Apps & utilities

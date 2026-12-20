@@ -1,4 +1,4 @@
-# Dotfiles macOS | AeroSpace + SketchyBar + Pywal16
+# Dotfiles macOS | AeroSpace + Pywal16
 
 Adaptación modular para macOS (Apple Silicon) inspirada en [RoshTzsche/dotfiles](https://github.com/RoshTzsche/dotfiles), gestionada con **GNU Stow**.
 
@@ -8,7 +8,6 @@ Adaptación modular para macOS (Apple Silicon) inspirada en [RoshTzsche/dotfiles
 | :--- | :--- | :--- |
 | **Tiling WM** | Hyprland | **AeroSpace** (sin desactivar SIP) |
 | **Bordes** | Hyprland borders | **JankyBorders** (`borders`) |
-| **Barra superior** | Waybar + Pomodoro | **SketchyBar** + `pomodoro.py` |
 | **Colores dinámicos** | Pywal | **Pywal16** (`wal`) |
 | **Terminal** | Kitty | **Kitty** |
 | **Launcher** | Rofi / Wofi | **Raycast** |
@@ -21,14 +20,13 @@ Adaptación modular para macOS (Apple Silicon) inspirada en [RoshTzsche/dotfiles
 
 ```bash
 cd /Users/vero/Documents/Linux
-stow -v -t ~ aerospace borders sketchybar kitty wal fastfetch scripts zsh nvim
+stow -v -t ~ aerospace borders kitty wal fastfetch scripts zsh nvim
 ```
 
 Para aplicar el wallpaper y generar la paleta Pywal inicial:
 
 ```bash
 ~/Scripts/set_wallpaper.sh
-brew services restart sketchybar
 brew services restart borders
 open -a AeroSpace
 ```
@@ -57,7 +55,6 @@ open -a AeroSpace
 Agrega imágenes `.png`, `.jpg` o `.jpeg` en `~/Pictures/wallpapers/`. Cada vez que ejecutes `Alt + W` o `walnext`, rotará al siguiente wallpaper y actualizará:
 - Fondo de todos los escritorios/monitores
 - Kitty (`SIGUSR1`)
-- SketchyBar
 - JankyBorders
 - Neovim (`SIGUSR1`)
 - Tema de `btop` (`~/.config/btop/themes/pywal.theme`)
@@ -65,6 +62,5 @@ Agrega imágenes `.png`, `.jpg` o `.jpeg` en `~/Pictures/wallpapers/`. Cada vez 
 ## Configuración única recomendada en macOS
 
 1. **Permisos de Accesibilidad**: en *Ajustes del Sistema → Privacidad y seguridad → Accesibilidad*, habilita **AeroSpace**.
-2. **Ocultar barra nativa**: en *Ajustes del Sistema → Centro de control → Ocultar y mostrar automáticamente la barra de menú → Siempre*, para que SketchyBar quede limpio arriba.
-3. **Raycast**: abre Raycast una vez para completar la configuración inicial (y opcionalmente asigna `Cmd + Space` desactivando el atajo de Spotlight).
-4. **Notas Obsidian**: la bóveda por defecto apunta a `~/Notes` (con subcarpetas `diario/` y `templates/`).
+2. **Raycast**: abre Raycast una vez para completar la configuración inicial (y opcionalmente asigna `Cmd + Space` desactivando el atajo de Spotlight).
+3. **Notas Obsidian**: la bóveda por defecto apunta a `~/Notes` (con subcarpetas `diario/` y `templates/`).

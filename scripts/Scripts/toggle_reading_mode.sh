@@ -20,8 +20,4 @@ print("ON" if target else "OFF")
 PY
 )
 
-if command -v sketchybar >/dev/null 2>&1; then
-    sketchybar --trigger reading_mode_change 2>/dev/null || true
-fi
-
 osascript -e "display notification \"Reading Mode: $NEW_STATE\" with title \"Display Mode\"" >/dev/null 2>&1 || true
