@@ -33,6 +33,7 @@ alias pomo="$HOME/Scripts/pomodoro.py"
 alias desktop-hide="defaults write com.apple.finder CreateDesktop -bool false && killall Finder"
 alias desktop-show="defaults write com.apple.finder CreateDesktop -bool true && killall Finder"
 alias lg="lazygit"
+alias piano="uv run --project $HOME/Documents/piano-studio piano-studio"
 
 # Modern terminal integrations
 command -v zoxide >/dev/null 2>&1 && eval "$(zoxide init zsh)"
