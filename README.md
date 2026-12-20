@@ -20,7 +20,7 @@ Adaptación modular para macOS (Apple Silicon) inspirada en [RoshTzsche/dotfiles
 ## Despliegue con GNU Stow
 
 ```bash
-cd /Users/vero/Documents/Linux
+cd ~/Documents/Linux
 stow -v -t ~ aerospace borders kitty wal fastfetch scripts zsh nvim lazygit
 ```
 
