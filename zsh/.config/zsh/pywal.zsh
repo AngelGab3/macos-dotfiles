@@ -8,6 +8,7 @@ fi
 # CLI tools matched to Sequoia Monochrome Light
 export BAT_THEME="ansi"
 export FZF_DEFAULT_OPTS="--color=light,bg:#edeef2,fg:#282930,hl:#525666,bg+:#d5d5df,fg+:#282930,hl+:#25262d,info:#5f6370,prompt:#282930,pointer:#282930,marker:#525666,spinner:#5f6370,header:#454752,border:#d4d5dc"
+export LG_CONFIG_FILE="$HOME/.config/lazygit/config.yml"
 
 # Powerlevel10k Sequoia Monochrome Light overrides (high contrast on #edeef2)
 typeset -g POWERLEVEL9K_OS_ICON_BACKGROUND=7
@@ -25,8 +26,33 @@ typeset -g POWERLEVEL9K_VCS_UNTRACKED_FOREGROUND=255
 typeset -g POWERLEVEL9K_PROMPT_CHAR_OK_{VIINS,VICMD,VIVIS,VIOWR}_FOREGROUND=4
 typeset -g POWERLEVEL9K_PROMPT_CHAR_ERROR_{VIINS,VICMD,VIVIS,VIOWR}_FOREGROUND=1
 
+# Aliases
 alias walnext="$HOME/Scripts/set_wallpaper.sh"
 alias readmode="$HOME/Scripts/toggle_reading_mode.sh"
 alias pomo="$HOME/Scripts/pomodoro.py"
 alias desktop-hide="defaults write com.apple.finder CreateDesktop -bool false && killall Finder"
 alias desktop-show="defaults write com.apple.finder CreateDesktop -bool true && killall Finder"
+alias lg="lazygit"
+
+# Modern terminal integrations
+command -v zoxide >/dev/null 2>&1 && eval "$(zoxide init zsh)"
+command -v fzf >/dev/null 2>&1 && source <(fzf --zsh)
+
+# Zsh autosuggestions (muted slate readable on #edeef2)
+if [[ -f /opt/homebrew/share/zsh-autosuggestions/zsh-autosuggestions.zsh ]]; then
+  ZSH_AUTOSUGGEST_HIGHLIGHT_STYLE='fg=#8b8f9c'
+  source /opt/homebrew/share/zsh-autosuggestions/zsh-autosuggestions.zsh
+fi
+
+# Zsh syntax highlighting (must be sourced last)
+if [[ -f /opt/homebrew/share/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh ]]; then
+  source /opt/homebrew/share/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh
+  ZSH_HIGHLIGHT_STYLES[command]='fg=#282930,bold'
+  ZSH_HIGHLIGHT_STYLES[builtin]='fg=#282930,bold'
+  ZSH_HIGHLIGHT_STYLES[alias]='fg=#282930,bold'
+  ZSH_HIGHLIGHT_STYLES[function]='fg=#282930,bold'
+  ZSH_HIGHLIGHT_STYLES[unknown-token]='fg=#525666,underline'
+  ZSH_HIGHLIGHT_STYLES[path]='fg=#454752,underline'
+  ZSH_HIGHLIGHT_STYLES[single-quoted-argument]='fg=#5f6370'
+  ZSH_HIGHLIGHT_STYLES[double-quoted-argument]='fg=#5f6370'
+fi

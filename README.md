@@ -13,14 +13,15 @@ Adaptación modular para macOS (Apple Silicon) inspirada en [RoshTzsche/dotfiles
 | **Launcher** | Rofi / Wofi | **Raycast** |
 | **Editor / Notas / PDF** | Neovim + Obsidian + Typst + Zathura | **LazyVim** + `pywal.nvim` + `obsidian.nvim` + `tinymist` + **Skim** |
 | **Monitor & Info** | `btop` + `fastfetch` | **`btop`** (tema Pywal) + **`fastfetch`** |
-| **Shell** | Fish | **Zsh** (respetando Powerlevel10k / Oh My Zsh) |
+| **Shell** | Fish | **Zsh** (Powerlevel10k, `zoxide`, `fzf`, `autosuggestions`, `syntax-highlighting`) |
+| **Git & GitHub** | — | **`gh`** + **`lazygit`** (`lg` / `Espacio + g g`) + **`delta`** |
 | **Modo lectura** | Shader GLSL E-Ink | Escala de grises nativa vía CoreGraphics (`CGDisplayForceToGray`) |
 
 ## Despliegue con GNU Stow
 
 ```bash
 cd /Users/vero/Documents/Linux
-stow -v -t ~ aerospace borders kitty wal fastfetch scripts zsh nvim
+stow -v -t ~ aerospace borders kitty wal fastfetch scripts zsh nvim lazygit
 ```
 
 Para aplicar el wallpaper y generar la paleta Pywal inicial:

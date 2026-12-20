@@ -1,0 +1,24 @@
+gui:
+  theme:
+    lightTheme: true
+    activeBorderColor:
+      - "#282930"
+      - bold
+    inactiveBorderColor:
+      - "#5f6370"
+    optionsTextColor:
+      - "#454752"
+    selectedLineBgColor:
+      - "#d5d5df"
+    cherryPickedCommitBgColor:
+      - "#d4d5dc"
+    cherryPickedCommitFgColor:
+      - "#282930"
+    unstagedChangesColor:
+      - "#525666"
+    defaultFgColor:
+      - "#282930"
+git:
+  pagers:
+    - colorArg: always
+      pager: delta --light --paging=never --syntax-theme=ansi
