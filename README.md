@@ -52,7 +52,7 @@ open -a AeroSpace
 
 ## Wallpapers
 
-Agrega imágenes `.png`, `.jpg` o `.jpeg` en `~/Pictures/wallpapers/`. Cada vez que ejecutes `Alt + W` o `walnext`, rotará al siguiente wallpaper y actualizará:
+Agrega imágenes `.png`, `.jpg` o `.jpeg` en `~/Pictures/wallpapers/`. Cada vez que ejecutes `Alt + W` o `walnext`, rotará al siguiente wallpaper manteniendo la paleta **Sequoia Monochrome Light** (`wal/.config/wal/colorschemes/light/sequoia-monochrome-light.json`). Si prefieres extraer colores dinámicos claros del wallpaper, usa `~/Scripts/set_wallpaper.sh --dynamic`. Al cambiar, se actualiza:
 - Fondo de todos los escritorios/monitores
 - Kitty (`SIGUSR1`)
 - JankyBorders

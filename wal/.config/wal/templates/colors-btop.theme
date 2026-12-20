@@ -26,19 +26,19 @@ theme[inactive_fg]="{color8}"
 theme[proc_misc]="{color6}"
 
 # Cpu box outline color
-theme[cpu_box]="{color13}"
+theme[cpu_box]="{color4}"
 
 # Memory/disks box outline color
-theme[mem_box]="{color13}"
+theme[mem_box]="{color4}"
 
 # Net up/down box outline color
-theme[net_box]="{color13}"
+theme[net_box]="{color4}"
 
 # Processes box outline color
-theme[proc_box]="{color13}"
+theme[proc_box]="{color4}"
 
 # Box divider line and small boxes line color
-theme[div_line]="{color8}"
+theme[div_line]="{color0}"
 
 # Temperature graph colors (Gradient)
 theme[temp_start]="{color3}"

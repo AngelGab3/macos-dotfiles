@@ -6,15 +6,22 @@ export PATH="/opt/homebrew/bin:$HOME/.local/bin:$PATH"
 # --- CONFIGURATION ---
 WALLPAPER_DIR="$HOME/Pictures/wallpapers"
 STATE_FILE="$HOME/.last_wallpaper"
+LOCKED_THEME="$HOME/.config/wal/colorschemes/light/sequoia-monochrome-light.json"
 
-# 1. Selection Logic (macOS bash 3.2 compatible: no mapfile)
+DYNAMIC_MODE=0
+if [ "${1:-}" = "--dynamic" ]; then
+    DYNAMIC_MODE=1
+    shift
+fi
+
+# 1. Selection Logic (macOS bash 3.2 compatible: no mapfile; skip archive/)
 WALLPAPER=""
 if [ $# -eq 0 ]; then
     LAST_WALLPAPER=$(cat "$STATE_FILE" 2>/dev/null || true)
     WALLPAPERS=()
     while IFS= read -r file; do
         [ -n "$file" ] && WALLPAPERS+=("$file")
-    done < <(find "$WALLPAPER_DIR" -type f \( -iname "*.jpg" -o -iname "*.png" -o -iname "*.jpeg" \) | sort)
+    done < <(find "$WALLPAPER_DIR" -maxdepth 1 -type f \( -iname "*.jpg" -o -iname "*.png" -o -iname "*.jpeg" \) | sort)
 
     if [ "${#WALLPAPERS[@]}" -eq 0 ]; then
         echo "Error: No wallpapers found in $WALLPAPER_DIR" >&2
@@ -36,7 +43,11 @@ elif [ "$1" = "--current" ]; then
         WALLPAPER=$(cat "$STATE_FILE")
     fi
     if [ -z "$WALLPAPER" ] || [ ! -f "$WALLPAPER" ]; then
-        exec "$0"
+        if [ "$DYNAMIC_MODE" -eq 1 ]; then
+            exec "$0" --dynamic
+        else
+            exec "$0"
+        fi
     fi
 else
     WALLPAPER="$1"
@@ -54,7 +65,12 @@ echo "$ABSOLUTE_WALLPAPER" > "$STATE_FILE"
 osascript -e "tell application \"System Events\" to tell every desktop to set picture to POSIX file \"$ABSOLUTE_WALLPAPER\"" >/dev/null 2>&1 || true
 
 # 3. Color Generation (Pywal16)
-wal -i "$ABSOLUTE_WALLPAPER" -n -q
+# Default: locked Sequoia Monochrome Light theme. Pass --dynamic to extract light colors from the image.
+if [ "$DYNAMIC_MODE" -eq 0 ] && [ -f "$LOCKED_THEME" ]; then
+    wal --theme "$LOCKED_THEME" -l -n -q
+else
+    wal -i "$ABSOLUTE_WALLPAPER" -l -n -q
+fi
 
 # 4. Update btop theme
 mkdir -p "$HOME/.config/btop/themes"

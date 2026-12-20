@@ -1,9 +1,29 @@
-# Pywal16 shell integration & dotfiles aliases
-# In Kitty, kitty.conf natively includes ~/.cache/wal/colors-kitty.conf,
+# Sequoia Monochrome Light shell integration & dotfiles aliases
+# In Kitty, kitty.conf natively includes current-theme.conf / colors-kitty.conf,
 # so we only replay escape sequences in other terminals (avoids p10k instant prompt noise).
 if [[ "$TERM" != "xterm-kitty" && -f "$HOME/.cache/wal/sequences" && -t 1 ]]; then
   command cat "$HOME/.cache/wal/sequences"
 fi
+
+# CLI tools matched to Sequoia Monochrome Light
+export BAT_THEME="ansi"
+export FZF_DEFAULT_OPTS="--color=light,bg:#edeef2,fg:#282930,hl:#525666,bg+:#d5d5df,fg+:#282930,hl+:#25262d,info:#5f6370,prompt:#282930,pointer:#282930,marker:#525666,spinner:#5f6370,header:#454752,border:#d4d5dc"
+
+# Powerlevel10k Sequoia Monochrome Light overrides (high contrast on #edeef2)
+typeset -g POWERLEVEL9K_OS_ICON_BACKGROUND=7
+typeset -g POWERLEVEL9K_OS_ICON_FOREGROUND=255
+typeset -g POWERLEVEL9K_DIR_BACKGROUND=4
+typeset -g POWERLEVEL9K_DIR_FOREGROUND=255
+typeset -g POWERLEVEL9K_DIR_SHORTENED_FOREGROUND=253
+typeset -g POWERLEVEL9K_DIR_ANCHOR_FOREGROUND=255
+typeset -g POWERLEVEL9K_VCS_CLEAN_BACKGROUND=0
+typeset -g POWERLEVEL9K_VCS_CLEAN_FOREGROUND=7
+typeset -g POWERLEVEL9K_VCS_MODIFIED_BACKGROUND=8
+typeset -g POWERLEVEL9K_VCS_MODIFIED_FOREGROUND=255
+typeset -g POWERLEVEL9K_VCS_UNTRACKED_BACKGROUND=4
+typeset -g POWERLEVEL9K_VCS_UNTRACKED_FOREGROUND=255
+typeset -g POWERLEVEL9K_PROMPT_CHAR_OK_{VIINS,VICMD,VIVIS,VIOWR}_FOREGROUND=4
+typeset -g POWERLEVEL9K_PROMPT_CHAR_ERROR_{VIINS,VICMD,VIVIS,VIOWR}_FOREGROUND=1
 
 alias walnext="$HOME/Scripts/set_wallpaper.sh"
 alias readmode="$HOME/Scripts/toggle_reading_mode.sh"
