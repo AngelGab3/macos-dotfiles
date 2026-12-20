@@ -1,0 +1,18 @@
+#!/bin/bash
+export PATH="/opt/homebrew/bin:$HOME/.local/bin:$PATH"
+
+# Fallback colors if Pywal cache has not been generated yet
+ACTIVE_COLOR="0xff7aa2f7"
+INACTIVE_COLOR="0xff1a1b26"
+
+if [ -f "$HOME/.cache/wal/colors-borders.sh" ]; then
+    # shellcheck disable=SC1091
+    source "$HOME/.cache/wal/colors-borders.sh"
+fi
+
+exec /opt/homebrew/bin/borders \
+    style=round \
+    width=3.0 \
+    hidpi=on \
+    active_color="$ACTIVE_COLOR" \
+    inactive_color="$INACTIVE_COLOR"
