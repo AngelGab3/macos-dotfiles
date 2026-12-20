@@ -12,6 +12,10 @@ return {
         name = "personal",
         path = "~/Notes",
       },
+      {
+        name = "kandly",
+        path = "~/Documents/My_notes/vault",
+      },
     },
     daily_notes = {
       folder = "diario",
@@ -54,6 +58,36 @@ return {
           return require("obsidian").util.toggle_checkbox()
         end,
         opts = { buffer = true },
+      },
+      ["<leader>kp"] = {
+        action = function()
+          local md_path = vim.api.nvim_buf_get_name(0)
+          if md_path == "" then
+            vim.notify("Kandly: buffer sin archivo", vim.log.levels.WARN)
+            return
+          end
+          local pdf_path = md_path:gsub("%.md$", ".pdf")
+          if vim.fn.filereadable(pdf_path) == 0 then
+            local dir = vim.fn.fnamemodify(md_path, ":h")
+            local lines = vim.api.nvim_buf_get_lines(0, 0, 30, false)
+            for _, line in ipairs(lines) do
+              local ref = line:match('pdf:%s*"?%[%[([^%]]+%.pdf)%]%]"?')
+              if ref then
+                local cand = dir .. "/" .. ref
+                if vim.fn.filereadable(cand) == 1 then
+                  pdf_path = cand
+                  break
+                end
+              end
+            end
+          end
+          if vim.fn.filereadable(pdf_path) == 1 then
+            vim.fn.jobstart({ "open", "-a", "Skim", pdf_path }, { detach = true })
+          else
+            vim.notify("Kandly: no se encontró PDF hermano para esta nota", vim.log.levels.WARN)
+          end
+        end,
+        opts = { buffer = true, desc = "Abrir PDF hermano en Skim (Kandly)" },
       },
     },
   },

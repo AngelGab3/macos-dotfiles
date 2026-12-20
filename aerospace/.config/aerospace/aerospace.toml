@@ -23,6 +23,9 @@ on-focused-monitor-changed = ['move-mouse monitor-lazy-center']
     alt-e = 'exec-and-forget open ~'
     alt-w = 'exec-and-forget /bin/bash -lc "$HOME/Scripts/set_wallpaper.sh"'
     alt-d = 'exec-and-forget /bin/bash -lc "$HOME/Scripts/toggle_reading_mode.sh"'
+    alt-g = 'exec-and-forget open -na /Applications/kitty.app --args /bin/zsh -ilc "agy"'
+    alt-m = 'exec-and-forget /bin/bash -lc "$HOME/.local/bin/kandly-snip"'
+    alt-shift-m = 'exec-and-forget /bin/bash -lc "$HOME/.local/bin/kandly-dictate"'
 
     # Window & layout controls
     alt-f = 'fullscreen'
