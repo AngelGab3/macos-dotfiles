@@ -48,13 +48,15 @@ Configuración modular de macOS orientada al uso intensivo del teclado y gestion
 
 ### Dock *Liquid Glass* y Widgets de Escritorio (Übersicht)
 * **`sequoia-dock.widget`** — dock flotante en la parte inferior central sincronizado con `~/.cache/wal/colors-ubersicht.json`; al pasar el cursor sobre cada módulo se despliega su tarjeta hacia arriba:
-  * **Enfoque:** temporizador Pomodoro interactivo (`pomodoro.py`), reloj, interruptor de Modo Lectura y acceso rápido a `agy`.
+  * **Enfoque:** temporizador Pomodoro interactivo (`pomodoro.py`), reloj, **Modo Lock** de redes sociales en Chrome (`social_lock.py`, vinculado al Pomodoro o manual), interruptor de Modo Lectura y acceso rápido a `agy`.
   * **Agenda:** próximos eventos de macOS Calendar / Notion Calendar y tareas pendientes de `~/Notes/diario/`.
   * **Geometry:** seguimiento de `Geometry_and_Physics` (progreso de sesiones `.tex`/`.pdf`, último commit, acceso directo al Roadmap en Neovim y LazyGit).
   * **Kandly:** estado del worker local (`127.0.0.1:8765`), tarjetas FSRS pendientes, estado del puente iPad/Bonjour (`_kandly._tcp`), últimos cuadernos (abrir `.md` en Neovim o `.pdf` en Skim), recorte `Snip` y liberación de RAM de modelos locales.
   * **GitHub:** heatmap de contribuciones de 14 semanas (`@AngelGab3`) y lista de hasta 6 repos locales clicables directo hacia LazyGit.
-  * **Sistema:** IP local (clic para copiar), dispositivos USB-MIDI (CoreMIDI + botón **Piano**), puertos Serial (ESP32/Arduino), gráficas SVG en vivo de CPU/RAM, barra de espacio en disco y herramientas activas.
+  * **Audio:** gestión de equipos Bluetooth de audio (batería en vivo vía `pmset`, conectar/desconectar vía `blueutil`, cambio de salida vía `SwitchAudioSource`, bloqueo de micrófono interno MacBook), **Encontrar auriculares** (`Izq`/`Der`/`Ambos`) y **Ecualizador global de 8 bandas** (`64..8k Hz` + 6 presets) vía motor Swift CoreAudio/`AVAudioUnitEQ` sobre `BlackHole 2ch`.
+  * **Sistema:** IP local (clic para copiar), velocidad de internet en vivo + speedtest (`networkQuality`), dispositivos USB-MIDI (CoreMIDI + botón **Piano**), puertos Serial (ESP32/Arduino), gráficas SVG en vivo de CPU/RAM, barra de espacio en disco y herramientas activas.
 * **`quick-folders.widget`** — panel en la esquina superior derecha con las 5 carpetas más usadas combinando `zoxide` y carpetas recientes de `~/Documents` y `~/Notes` (clic para abrir en Finder, botón `>_` al hover para abrir en Kitty).
+* **`youtube-orb.widget`** — esfera *Liquid Glass* de 150 px en la esquina superior izquierda sincronizada con Pywal16; reproduce audio de YouTube sin video ni anuncios (`yt-dlp` + `ffmpeg` + `mpv` vía daemon local `yt_daemon.py` en `127.0.0.1:8767`) y se deforma orgánicamente a 60 fps al ritmo del espectro FFT en tiempo real, con tarjeta hover para búsqueda (top 3 resultados) y controles.
 
 ### Modo Lectura Nativo (Blanco y Negro)
 * `~/Scripts/toggle_reading_mode.sh` activa o desactiva el filtro de escala de grises a nivel de sistema mediante `MediaAccessibility`, `UniversalAccess` y `CoreGraphics`.
@@ -150,6 +152,9 @@ open -a AeroSpace
 | `Alt + G` | Abrir Kitty con Antigravity CLI (`agy`) |
 | `Alt + M` | Recorte de ecuación offline (`kandly-snip`) |
 | `Alt + Shift + M` | Dictado rápido (`kandly-dictate`) |
+| `Alt + Y` | Buscar y elegir audio de YouTube (top 3, sin video ni anuncios) |
+| `Alt + Shift + Y` | Pausar / reanudar reproducción de YouTube Audio |
+| `Alt + B` | Activar / desactivar Modo Lock de redes sociales en Chrome |
 | `Alt + F` | Pantalla completa |
 | `Alt + Space` | Alternar ventana flotante / tiling |
 | `Alt + /` | Alternar orientación de tiles (horizontal / vertical) |

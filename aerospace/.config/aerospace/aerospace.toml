@@ -26,6 +26,9 @@ on-focused-monitor-changed = ['move-mouse monitor-lazy-center']
     alt-g = 'exec-and-forget open -na /Applications/kitty.app --args /bin/zsh -ilc "agy"'
     alt-m = 'exec-and-forget /bin/bash -lc "$HOME/.local/bin/kandly-snip"'
     alt-shift-m = 'exec-and-forget /bin/bash -lc "$HOME/.local/bin/kandly-dictate"'
+    alt-y = 'exec-and-forget /bin/bash -lc "$HOME/Scripts/widgets/actions.sh yt-search-pick"'
+    alt-shift-y = 'exec-and-forget /bin/bash -lc "$HOME/Scripts/widgets/actions.sh yt-toggle"'
+    alt-b = 'exec-and-forget /bin/bash -lc "$HOME/Scripts/widgets/actions.sh lock-toggle"'
 
     # Window & layout controls
     alt-f = 'fullscreen'

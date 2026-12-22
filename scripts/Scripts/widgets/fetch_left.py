@@ -11,6 +11,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import time
 import urllib.request
 from pathlib import Path
 from typing import Any
@@ -65,6 +66,34 @@ def get_pomodoro() -> dict[str, Any]:
 
     remaining = max(0, int(data.get("remaining", 0)))
     mins, secs = divmod(remaining, 60)
+
+    lock_status: dict[str, Any] = {
+        "active": False,
+        "manual_lock": False,
+        "link_pomodoro": True,
+        "pomo_active": False,
+        "reason": "off",
+        "blocked_today": 0,
+        "watcher_running": False,
+    }
+    try:
+        scripts_root = str(Path.home() / "Scripts")
+        if scripts_root not in sys.path:
+            sys.path.insert(0, scripts_root)
+        import social_lock  # type: ignore
+
+        lock_status = social_lock.compute_status()
+        if bool(lock_status.get("active")) != bool(lock_status.get("watcher_running")):
+            subprocess.Popen(
+                [sys.executable, str(Path.home() / "Scripts" / "social_lock.py"), "sync"],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+            )
+    except Exception:
+        pass
+
     return {
         "state": str(data.get("state", "work")),
         "running": bool(data.get("running", False)),
@@ -73,6 +102,7 @@ def get_pomodoro() -> dict[str, Any]:
         "cycles": int(data.get("cycles", 0)),
         "cycles_interval": int(data.get("cycles_interval", 4)),
         "reading_mode": get_reading_mode(),
+        "social_lock": lock_status,
     }
 
 
@@ -381,7 +411,7 @@ def get_network_ip() -> dict[str, str]:
             )
             ip = proc.stdout.strip()
             if proc.returncode == 0 and re.fullmatch(r"\d{1,3}(?:\.\d{1,3}){3}", ip):
-                return {"ip": ip, "iface": label}
+                return {"ip": ip, "iface": label, "dev": iface}
         except Exception:
             continue
     try:
@@ -391,10 +421,98 @@ def get_network_ip() -> dict[str, str]:
         ip = sock.getsockname()[0]
         sock.close()
         if ip and not ip.startswith("127."):
-            return {"ip": ip, "iface": "Red"}
+            dev = ""
+            try:
+                rt = subprocess.run(
+                    ["route", "-n", "get", "default"],
+                    capture_output=True, text=True, timeout=1.5, check=False,
+                )
+                if rt.returncode == 0:
+                    m = re.search(r"interface:\s+(\S+)", rt.stdout)
+                    if m:
+                        dev = m.group(1).strip()
+            except Exception:
+                pass
+            return {"ip": ip, "iface": "Red", "dev": dev}
     except Exception:
         pass
-    return {"ip": "", "iface": "Sin red"}
+    return {"ip": "", "iface": "Sin red", "dev": ""}
+
+
+def _fmt_rate(bps: float) -> str:
+    if bps < 1024:
+        return f"{int(round(bps))} B/s"
+    if bps < 1024 * 10:
+        return f"{bps / 1024:.1f} KB/s"
+    if bps < 1024 * 1024:
+        return f"{bps / 1024:.0f} KB/s"
+    return f"{bps / (1024 * 1024):.1f} MB/s"
+
+
+def get_network_speed(dev: str) -> dict[str, Any]:
+    ensure_dirs()
+    rx_bps = 0.0
+    tx_bps = 0.0
+    now = time.time()
+
+    if dev:
+        try:
+            proc = subprocess.run(
+                ["netstat", "-ibn", "-I", dev],
+                capture_output=True, text=True, timeout=1.5, check=False,
+            )
+            if proc.returncode == 0:
+                ibytes = None
+                obytes = None
+                for line in proc.stdout.splitlines()[1:]:
+                    parts = line.split()
+                    if len(parts) >= 10 and parts[2].startswith("<Link#"):
+                        ibytes = int(parts[-5])
+                        obytes = int(parts[-2])
+                        break
+                if ibytes is not None and obytes is not None:
+                    rate_file = CACHE_DIR / "net_rate.json"
+                    if rate_file.exists():
+                        try:
+                            prev = json.loads(rate_file.read_text(encoding="utf-8"))
+                            if isinstance(prev, dict) and prev.get("dev") == dev:
+                                dt_sec = now - float(prev.get("ts", 0))
+                                prev_rx = int(prev.get("rx", 0))
+                                prev_tx = int(prev.get("tx", 0))
+                                if 0.5 <= dt_sec <= 120 and ibytes >= prev_rx and obytes >= prev_tx:
+                                    rx_bps = (ibytes - prev_rx) / dt_sec
+                                    tx_bps = (obytes - prev_tx) / dt_sec
+                        except Exception:
+                            pass
+                    try:
+                        rate_file.write_text(
+                            json.dumps({"ts": now, "dev": dev, "rx": ibytes, "tx": obytes}),
+                            encoding="utf-8",
+                        )
+                    except OSError:
+                        pass
+        except Exception:
+            pass
+
+    speedtest_data: dict[str, Any] = {}
+    st_file = CACHE_DIR / "speedtest.json"
+    if st_file.exists():
+        try:
+            raw_st = json.loads(st_file.read_text(encoding="utf-8"))
+            if isinstance(raw_st, dict):
+                speedtest_data = raw_st
+                if speedtest_data.get("running") and (now - float(speedtest_data.get("started_at", 0))) > 45:
+                    speedtest_data["running"] = False
+        except Exception:
+            speedtest_data = {}
+
+    return {
+        "rx_bps": round(rx_bps, 1),
+        "tx_bps": round(tx_bps, 1),
+        "rx_text": _fmt_rate(rx_bps),
+        "tx_text": _fmt_rate(tx_bps),
+        "speedtest": speedtest_data,
+    }
 
 
 def get_disk() -> dict[str, Any]:
@@ -528,10 +646,12 @@ def get_compute() -> dict[str, Any]:
 
 
 def fetch_hardware() -> dict[str, Any]:
+    net = get_network_ip()
     return {
         "serial": get_serial_ports(),
         "midi": get_midi_devices(),
-        "network": get_network_ip(),
+        "network": net,
+        "net_speed": get_network_speed(net.get("dev", "")),
         "disk": get_disk(),
         "compute": get_compute(),
     }
@@ -568,7 +688,7 @@ def main() -> None:
         ),
         "hardware": cached_call(
             "hardware",
-            10,
+            4,
             fetch_hardware,
             force=(force_mod in ("hardware", "all")),
         ),

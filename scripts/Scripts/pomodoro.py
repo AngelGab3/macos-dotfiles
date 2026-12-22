@@ -36,6 +36,21 @@ def notify(message: str) -> None:
         pass
 
 
+def sync_social_lock() -> None:
+    try:
+        script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "social_lock.py")
+        if os.path.exists(script):
+            subprocess.Popen(
+                [sys.executable, script, "sync"],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+            )
+    except Exception:
+        pass
+
+
 def load_state() -> dict:
     if os.path.exists(STATE_FILE):
         try:
@@ -114,23 +129,29 @@ def main() -> None:
     data = load_state()
 
     if cmd == "status":
+        prev_state = data["state"]
         advance(data)
         save_state(data)
+        if data["state"] != prev_state:
+            sync_social_lock()
         print(format_output(data))
     elif cmd == "toggle":
         advance(data)
         data["running"] = not bool(data["running"])
         data["last_tick"] = time.time() if data["running"] else None
         save_state(data)
+        sync_social_lock()
         print(format_output(data))
     elif cmd == "reset":
         data = dict(DEFAULT_STATE)
         save_state(data)
+        sync_social_lock()
         print(format_output(data))
     elif cmd == "skip":
         next_phase(data, announce=True)
         data["last_tick"] = time.time() if data["running"] else None
         save_state(data)
+        sync_social_lock()
         print(format_output(data))
     else:
         print(f"Usage: {sys.argv[0]} [status|toggle|reset|skip]", file=sys.stderr)

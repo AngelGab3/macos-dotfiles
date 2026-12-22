@@ -12,6 +12,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPT_DIR))
 
 from common import cached_call, load_config, load_theme  # noqa: E402
+import fetch_audio  # noqa: E402
 import fetch_left  # noqa: E402
 import fetch_right  # noqa: E402
 
@@ -103,9 +104,15 @@ def main() -> None:
         "repos": repos,
         "hardware": cached_call(
             "hardware",
-            10,
+            4,
             fetch_left.fetch_hardware,
             force=(force_mod in ("hardware", "all")),
+        ),
+        "audio": cached_call(
+            "audio",
+            5,
+            lambda: fetch_audio.fetch_audio(force_bt=(force_mod in ("audio", "bt_devices", "all"))),
+            force=(force_mod in ("audio", "bt_devices", "all")),
         ),
     }
     print(json.dumps(out, ensure_ascii=False))

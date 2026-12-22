@@ -1,4 +1,6 @@
-import { css, run } from 'uebersicht';
+import { React, css, run } from 'uebersicht';
+
+const { useState, useEffect, useRef } = React;
 
 export const refreshFrequency = 5000;
 
@@ -292,6 +294,47 @@ export const className = css`
     align-items: center;
     justify-content: space-between;
     gap: 6px;
+  }
+
+  .lock-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    margin-top: 10px;
+    padding-top: 9px;
+    border-top: 1px solid rgba(40, 41, 48, 0.08);
+  }
+
+  .lock-left {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+
+  .lock-icon {
+    width: 12px;
+    height: 12px;
+    flex-shrink: 0;
+    opacity: 0.78;
+  }
+
+  .lock-meta {
+    font-size: 10.5px;
+    opacity: 0.58;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .lock-sites {
+    margin-top: 4px;
+    font-size: 9.6px;
+    opacity: 0.45;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   .btn-group {
@@ -605,6 +648,37 @@ export const className = css`
     opacity: 0.48;
   }
 
+  .speed-sub {
+    font-size: 10px;
+    opacity: 0.58;
+    padding: 0 0 6px 14px;
+    border-bottom: 1px solid rgba(40, 41, 48, 0.06);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .net-test-btn {
+    background: rgba(40, 41, 48, 0.07);
+    border: none;
+    border-radius: 6px;
+    color: inherit;
+    font-family: inherit;
+    font-size: 10px;
+    font-weight: 600;
+    padding: 2.5px 7px;
+    cursor: pointer;
+    opacity: 0.78;
+    flex-shrink: 0;
+    transition: background 130ms ease, opacity 130ms ease;
+  }
+
+  .net-test-btn:hover {
+    background: rgba(40, 41, 48, 0.14);
+    opacity: 1;
+  }
+
   .metrics {
     display: grid;
     grid-template-columns: 1fr 1fr;
@@ -644,6 +718,268 @@ export const className = css`
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+
+  /* Audio / Bluetooth / Global EQ module */
+  .popover-card-audio {
+    width: 336px;
+  }
+
+  .batt-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 10.5px;
+    font-weight: 600;
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: rgba(40, 41, 48, 0.075);
+    font-variant-numeric: tabular-nums;
+    flex-shrink: 0;
+  }
+
+  .batt-icon {
+    position: relative;
+    width: 15px;
+    height: 8.5px;
+    border: 1.1px solid currentColor;
+    border-radius: 2px;
+    padding: 1px;
+    display: inline-flex;
+    align-items: center;
+    opacity: 0.78;
+  }
+
+  .batt-icon::after {
+    content: "";
+    position: absolute;
+    right: -2.6px;
+    top: 2px;
+    width: 1.6px;
+    height: 3.4px;
+    border-radius: 0 1px 1px 0;
+    background: currentColor;
+  }
+
+  .batt-fill {
+    height: 100%;
+    border-radius: 1px;
+    background: #2e7d5b;
+  }
+
+  .batt-fill-low {
+    background: #b07219;
+  }
+
+  .audio-list {
+    max-height: 106px;
+    overflow-y: auto;
+    margin: 0 -4px;
+    padding: 0 4px;
+  }
+
+  .audio-list::-webkit-scrollbar {
+    width: 3px;
+  }
+
+  .audio-list::-webkit-scrollbar-thumb {
+    background: rgba(40, 41, 48, 0.16);
+    border-radius: 999px;
+  }
+
+  .audio-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 5px 6px;
+    margin: 1px -6px;
+    border-radius: 8px;
+    cursor: pointer;
+    transition: background 120ms ease;
+  }
+
+  .audio-row:hover {
+    background: rgba(40, 41, 48, 0.065);
+  }
+
+  .audio-row-active {
+    background: rgba(40, 41, 48, 0.085);
+  }
+
+  .audio-row-left {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+    flex: 1;
+  }
+
+  .audio-row-name {
+    font-size: 11.2px;
+    font-weight: 500;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .audio-row-name-muted {
+    opacity: 0.62;
+  }
+
+  .audio-row-right {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    flex-shrink: 0;
+  }
+
+  .audio-batt-mini {
+    font-size: 10px;
+    opacity: 0.6;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .audio-mini-btn {
+    background: rgba(40, 41, 48, 0.08);
+    border: none;
+    border-radius: 6px;
+    color: inherit;
+    font-family: inherit;
+    font-size: 9.8px;
+    font-weight: 600;
+    padding: 2.5px 7px;
+    cursor: pointer;
+    transition: background 120ms ease;
+  }
+
+  .audio-mini-btn:hover {
+    background: rgba(40, 41, 48, 0.16);
+  }
+
+  .audio-mini-btn-dark {
+    background: #282930;
+    color: #edeef2;
+  }
+
+  .audio-mini-btn-dark:hover {
+    background: #1b1c22;
+  }
+
+  .audio-mic-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-top: 7px;
+    padding: 6px 0 0;
+    border-top: 1px solid rgba(40, 41, 48, 0.08);
+  }
+
+  .audio-section {
+    margin-top: 9px;
+    padding-top: 8px;
+    border-top: 1px solid rgba(40, 41, 48, 0.08);
+  }
+
+  .audio-sec-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    margin-bottom: 6px;
+  }
+
+  .audio-sec-title {
+    font-size: 11px;
+    font-weight: 600;
+    opacity: 0.85;
+  }
+
+  .eq-preset-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 4px;
+    margin-bottom: 6px;
+  }
+
+  .eq-pill {
+    background: rgba(40, 41, 48, 0.065);
+    border: 1px solid transparent;
+    border-radius: 7px;
+    color: inherit;
+    font-family: inherit;
+    font-size: 9.8px;
+    font-weight: 500;
+    padding: 4px 4px;
+    cursor: pointer;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    transition: background 120ms ease, color 120ms ease;
+  }
+
+  .eq-pill:hover {
+    background: rgba(40, 41, 48, 0.13);
+  }
+
+  .eq-pill-active {
+    background: #282930;
+    color: #edeef2;
+    font-weight: 600;
+  }
+
+  .eq-pill-active:hover {
+    background: #25262d;
+  }
+
+  .eq-svg-wrap {
+    border-radius: 10px;
+    padding: 4px 6px 2px;
+    background: rgba(255, 255, 255, 0.34);
+    border: 1px solid rgba(40, 41, 48, 0.07);
+    cursor: ns-resize;
+  }
+
+  .eq-freq-row {
+    display: grid;
+    grid-template-columns: repeat(8, 1fr);
+    text-align: center;
+    font-size: 8.6px;
+    opacity: 0.56;
+    font-variant-numeric: tabular-nums;
+    margin-top: 1px;
+  }
+
+  .eq-range-row {
+    display: flex;
+    justify-content: space-between;
+    font-size: 8.4px;
+    opacity: 0.42;
+    padding: 1px 4px 0;
+  }
+
+  .eq-hint {
+    font-size: 9.2px;
+    opacity: 0.52;
+    margin-top: 4px;
+    line-height: 1.25;
+  }
+
+  .find-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-top: 9px;
+    padding-top: 8px;
+    border-top: 1px solid rgba(40, 41, 48, 0.08);
+  }
+
+  .find-btns {
+    display: flex;
+    align-items: center;
+    gap: 4px;
   }
 
   .copy-hint {
@@ -752,6 +1088,484 @@ function heatColor(count) {
   return '#25262d';
 }
 
+const EQ_LABELS = ['64', '125', '250', '500', '1k', '2k', '4k', '8k'];
+const EQ_PRESET_NAMES = ['Standard', 'Bass Boost', 'Clear Voice', 'Immersive', 'Custom 1', 'Custom 2'];
+const EQ_PRESET_VALUES = {
+  Standard: [0, 0, 0, 0, 0, 0, 0, 0],
+  'Bass Boost': [5.5, 4.5, 2.5, 0, -0.5, 0.5, 1.5, 1],
+  'Clear Voice': [-2, -1, 0.5, 3, 4.5, 3.5, 1.5, 0],
+  Immersive: [3.5, 2, 0.5, -1.5, 0.5, 2.5, 4, 3.5],
+};
+
+function buildSmoothEqPath(pts) {
+  if (!pts.length) return '';
+  if (pts.length === 1) return `M ${pts[0][0].toFixed(1)} ${pts[0][1].toFixed(1)}`;
+  let d = `M ${pts[0][0].toFixed(1)} ${pts[0][1].toFixed(1)}`;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const p0 = pts[Math.max(0, i - 1)];
+    const p1 = pts[i];
+    const p2 = pts[i + 1];
+    const p3 = pts[Math.min(pts.length - 1, i + 2)];
+    const cp1x = p1[0] + (p2[0] - p0[0]) / 6;
+    const cp1y = p1[1] + (p2[1] - p0[1]) / 6;
+    const cp2x = p2[0] - (p3[0] - p1[0]) / 6;
+    const cp2y = p2[1] - (p3[1] - p1[1]) / 6;
+    d += ` C ${cp1x.toFixed(1)} ${cp1y.toFixed(1)}, ${cp2x.toFixed(1)} ${cp2y.toFixed(1)}, ${p2[0].toFixed(1)} ${p2[1].toFixed(1)}`;
+  }
+  return d;
+}
+
+const LockIcon = ({ size = 12, className = 'lock-icon' }) => (
+  <svg
+    className={className}
+    width={size}
+    height={size}
+    viewBox="0 0 16 16"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.5"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+  >
+    <rect x="3.2" y="7" width="9.6" height="6.8" rx="1.8" />
+    <path d="M5.2 7V5a2.8 2.8 0 0 1 5.6 0v2" />
+  </svg>
+);
+
+const AudioDockItem = ({ audio, popStyle, fgColor }) => {
+  const safeAudio = audio || {};
+  const eqData = safeAudio.eq || {};
+  const btDevices = Array.isArray(safeAudio.bt_devices) ? safeAudio.bt_devices : [];
+  const outputs = Array.isArray(safeAudio.outputs) ? safeAudio.outputs : [];
+  const curOutput = safeAudio.current_output || '';
+  const activeBattery =
+    typeof safeAudio.active_battery === 'number' ? safeAudio.active_battery : null;
+  const bhInstalled = Boolean(safeAudio.blackhole_installed);
+  const eqRunning = Boolean(eqData.running);
+  const finding = safeAudio.finding || '';
+  const micLocked = Boolean(safeAudio.mic_locked);
+
+  const [preset, setPreset] = useState(eqData.preset || 'Standard');
+  const [bands, setBands] = useState(
+    Array.isArray(eqData.bands) && eqData.bands.length === 8 ? eqData.bands : [0, 0, 0, 0, 0, 0, 0, 0]
+  );
+  const [custom1, setCustom1] = useState(
+    Array.isArray(eqData.custom1) && eqData.custom1.length === 8
+      ? eqData.custom1
+      : [3, 2, 2, -2.5, -1, 0.5, 4.5, 3]
+  );
+  const [custom2, setCustom2] = useState(
+    Array.isArray(eqData.custom2) && eqData.custom2.length === 8
+      ? eqData.custom2
+      : [1.5, 1, 0, 1, 2, 1.5, 2.5, 2]
+  );
+
+  const svgRef = useRef(null);
+  const dragBandRef = useRef(-1);
+  const draggingRef = useRef(false);
+  const sendTimerRef = useRef(null);
+  const presetRef = useRef(preset);
+  const bandsRef = useRef(bands);
+  presetRef.current = preset;
+  bandsRef.current = bands;
+
+  useEffect(() => {
+    if (draggingRef.current) return;
+    if (eqData.preset) setPreset(eqData.preset);
+    if (Array.isArray(eqData.bands) && eqData.bands.length === 8) setBands(eqData.bands);
+    if (Array.isArray(eqData.custom1) && eqData.custom1.length === 8) setCustom1(eqData.custom1);
+    if (Array.isArray(eqData.custom2) && eqData.custom2.length === 8) setCustom2(eqData.custom2);
+  }, [eqData.preset, JSON.stringify(eqData.bands || []), JSON.stringify(eqData.custom1 || []), JSON.stringify(eqData.custom2 || [])]);
+
+  const scheduleSendBands = (targetPreset, nextBands) => {
+    if (sendTimerRef.current) window.clearTimeout(sendTimerRef.current);
+    sendTimerRef.current = window.setTimeout(() => {
+      sendTimerRef.current = null;
+      const csv = nextBands.map((v) => Number(v).toFixed(1)).join(',');
+      execAction(`audio-eq-bands ${sq(targetPreset)} ${sq(csv)}`);
+    }, 80);
+  };
+
+  const W = 288;
+  const H = 68;
+  const PAD_X = 12;
+  const PAD_Y = 8;
+  const DB_RANGE = 8;
+
+  const bandX = (idx) => PAD_X + (idx * (W - PAD_X * 2)) / 7;
+  const dbToY = (db) => {
+    const clamped = Math.max(-DB_RANGE, Math.min(DB_RANGE, Number(db) || 0));
+    return PAD_Y + ((DB_RANGE - clamped) / (DB_RANGE * 2)) * (H - PAD_Y * 2);
+  };
+  const yToDb = (y) => {
+    const ratio = (y - PAD_Y) / (H - PAD_Y * 2);
+    const db = DB_RANGE - ratio * (DB_RANGE * 2);
+    return Math.round(Math.max(-DB_RANGE, Math.min(DB_RANGE, db)) * 2) / 2;
+  };
+
+  const updateFromClientPos = (clientX, clientY, lockBandIdx) => {
+    if (!svgRef.current) return;
+    const rect = svgRef.current.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const x = ((clientX - rect.left) / rect.width) * W;
+    const y = ((clientY - rect.top) / rect.height) * H;
+    let idx = lockBandIdx;
+    if (idx < 0) {
+      idx = Math.round(((x - PAD_X) / (W - PAD_X * 2)) * 7);
+      idx = Math.max(0, Math.min(7, idx));
+      dragBandRef.current = idx;
+    }
+    const nextDb = yToDb(y);
+    const targetPreset =
+      presetRef.current === 'Custom 1' || presetRef.current === 'Custom 2'
+        ? presetRef.current
+        : 'Custom 1';
+    const nextBands = bandsRef.current.slice();
+    nextBands[idx] = nextDb;
+
+    setPreset(targetPreset);
+    setBands(nextBands);
+    if (targetPreset === 'Custom 1') setCustom1(nextBands);
+    else setCustom2(nextBands);
+    scheduleSendBands(targetPreset, nextBands);
+  };
+
+  useEffect(() => {
+    const onMove = (e) => {
+      if (!draggingRef.current) return;
+      updateFromClientPos(e.clientX, e.clientY, dragBandRef.current);
+    };
+    const onUp = () => {
+      draggingRef.current = false;
+      dragBandRef.current = -1;
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+    return () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+      if (sendTimerRef.current) window.clearTimeout(sendTimerRef.current);
+    };
+  }, []);
+
+  const handlePresetClick = (name) => {
+    let nextBands;
+    if (name === 'Custom 1') nextBands = custom1.slice();
+    else if (name === 'Custom 2') nextBands = custom2.slice();
+    else nextBands = (EQ_PRESET_VALUES[name] || EQ_PRESET_VALUES.Standard).slice();
+    setPreset(name);
+    setBands(nextBands);
+    execAction(`audio-eq-preset ${sq(name)}`);
+  };
+
+  const btConnected = btDevices.some((d) => d.connected);
+  const btNamesLower = btDevices.map((d) => String(d.name || '').toLowerCase());
+  const nonBtOutputs = outputs.filter((o) => btNamesLower.indexOf(String(o).toLowerCase()) === -1);
+  const strokeColor = fgColor || '#282930';
+
+  const pts = bands.map((val, i) => [bandX(i), dbToY(val)]);
+  const lineD = buildSmoothEqPath(pts);
+  const areaD = `${lineD} L ${bandX(7).toFixed(1)} ${H} L ${bandX(0).toFixed(1)} ${H} Z`;
+
+  let triggerMeta = '';
+  if (activeBattery !== null) triggerMeta = `${activeBattery}%`;
+  else if (eqRunning) triggerMeta = 'EQ';
+
+  return (
+    <div className="dock-item">
+      <div className="popover-wrap">
+        <div className="popover-card popover-card-audio" style={popStyle}>
+          <div className="card-header" style={{ marginBottom: 7 }}>
+            <div className="title-wrap">
+              <span className={`dot ${btConnected ? 'dot-live' : eqRunning ? 'dot-warn' : ''}`} />
+              <span className="title" style={{ maxWidth: 195, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                {safeAudio.active_device || 'Audio'}
+              </span>
+            </div>
+            <div className="btn-group">
+              {activeBattery !== null && (
+                <span className="batt-pill" title="Batería reportada por macOS">
+                  <span className="batt-icon">
+                    <span
+                      className={`batt-fill ${activeBattery <= 20 ? 'batt-fill-low' : ''}`}
+                      style={{ width: `${Math.max(8, activeBattery)}%` }}
+                    />
+                  </span>
+                  {activeBattery}%
+                </span>
+              )}
+              <button
+                className="ghost ghost-icon"
+                title="Actualizar dispositivos de audio"
+                onClick={() => execAction('force-refresh audio')}
+              >
+                ↻
+              </button>
+            </div>
+          </div>
+
+          <div className="audio-list">
+            {btDevices.filter((d) => d.connected).map((d) => {
+              const isOut = String(curOutput).toLowerCase() === String(d.name).toLowerCase();
+              return (
+                <div
+                  key={d.address}
+                  className={`audio-row ${isOut ? 'audio-row-active' : ''}`}
+                  title="Clic para usar como salida de audio"
+                  onClick={() => execAction(`audio-set-output ${sq(d.name)}`)}
+                >
+                  <div className="audio-row-left">
+                    <span className="dot dot-live" />
+                    <span className="audio-row-name">{d.name}</span>
+                  </div>
+                  <div className="audio-row-right">
+                    {typeof d.battery === 'number' && (
+                      <span className="audio-batt-mini">{d.battery}%</span>
+                    )}
+                    <button
+                      className="audio-mini-btn"
+                      title="Desconectar Bluetooth"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        execAction(`audio-bt-disconnect ${sq(d.address)}`);
+                      }}
+                    >
+                      Desconectar
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+
+            {nonBtOutputs.map((outName) => {
+              const isOut = String(curOutput).toLowerCase() === String(outName).toLowerCase();
+              return (
+                <div
+                  key={outName}
+                  className={`audio-row ${isOut ? 'audio-row-active' : ''}`}
+                  title="Clic para usar como salida de audio"
+                  onClick={() => execAction(`audio-set-output ${sq(outName)}`)}
+                >
+                  <div className="audio-row-left">
+                    <span className={`dot ${isOut ? 'dot-live' : ''}`} />
+                    <span className="audio-row-name">{outName}</span>
+                  </div>
+                  <div className="audio-row-right">
+                    {isOut && <span className="audio-batt-mini">Activa</span>}
+                  </div>
+                </div>
+              );
+            })}
+
+            {btDevices.filter((d) => !d.connected).map((d) => (
+              <div
+                key={d.address}
+                className="audio-row"
+                onClick={() => execAction(`audio-bt-connect ${sq(d.address)} ${sq(d.name)}`)}
+              >
+                <div className="audio-row-left">
+                  <span className="dot" />
+                  <span className="audio-row-name audio-row-name-muted">{d.name}</span>
+                </div>
+                <div className="audio-row-right">
+                  <button
+                    className="audio-mini-btn"
+                    title="Conectar dispositivo Bluetooth"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      execAction(`audio-bt-connect ${sq(d.address)} ${sq(d.name)}`);
+                    }}
+                  >
+                    Conectar
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <div className="audio-mic-row">
+            <span className="hw-label" style={{ fontSize: 10.8, opacity: 0.78 }}>
+              Micrófono MacBook
+            </span>
+            <button
+              className={`audio-mini-btn ${micLocked ? 'audio-mini-btn-dark' : ''}`}
+              title="Fijar micrófono interno para evitar caída a 16 kHz en Bluetooth"
+              onClick={() => execAction('audio-toggle-mic')}
+            >
+              {micLocked ? 'Fijo' : 'Auto'}
+            </button>
+          </div>
+
+          <div className="audio-section">
+            <div className="audio-sec-head">
+              <span className="audio-sec-title">Ecualizador</span>
+              {bhInstalled ? (
+                <button
+                  className={`audio-mini-btn ${eqRunning ? 'audio-mini-btn-dark' : ''}`}
+                  title="Activar/desactivar ecualizador global vía BlackHole 2ch"
+                  onClick={() => execAction('audio-eq-toggle')}
+                >
+                  EQ Global: {eqRunning ? 'ON' : 'OFF'}
+                </button>
+              ) : (
+                <button
+                  className="audio-mini-btn"
+                  title="Abre Kitty para instalar el driver virtual BlackHole 2ch"
+                  onClick={() => execAction('audio-install-blackhole')}
+                >
+                  Instalar BlackHole 2ch
+                </button>
+              )}
+            </div>
+
+            <div className="eq-preset-grid">
+              {EQ_PRESET_NAMES.map((name) => (
+                <button
+                  key={name}
+                  className={`eq-pill ${preset === name ? 'eq-pill-active' : ''}`}
+                  onClick={() => handlePresetClick(name)}
+                >
+                  {name}
+                </button>
+              ))}
+            </div>
+
+            <div className="eq-svg-wrap">
+              <svg
+                ref={svgRef}
+                width="100%"
+                viewBox={`0 0 ${W} ${H}`}
+                style={{ display: 'block' }}
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  draggingRef.current = true;
+                  updateFromClientPos(e.clientX, e.clientY, -1);
+                }}
+              >
+                <defs>
+                  <linearGradient id="seqEqFill" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stopColor={strokeColor} stopOpacity="0.26" />
+                    <stop offset="100%" stopColor={strokeColor} stopOpacity="0.02" />
+                  </linearGradient>
+                </defs>
+                <line
+                  x1={PAD_X}
+                  y1={H / 2}
+                  x2={W - PAD_X}
+                  y2={H / 2}
+                  stroke={strokeColor}
+                  strokeOpacity="0.14"
+                  strokeWidth="1"
+                  strokeDasharray="2 3"
+                />
+                {EQ_LABELS.map((lbl, i) => (
+                  <line
+                    key={lbl}
+                    x1={bandX(i)}
+                    y1={PAD_Y - 2}
+                    x2={bandX(i)}
+                    y2={H - PAD_Y + 4}
+                    stroke={strokeColor}
+                    strokeOpacity="0.1"
+                    strokeWidth="1"
+                  />
+                ))}
+                <path d={areaD} fill="url(#seqEqFill)" />
+                <path
+                  d={lineD}
+                  fill="none"
+                  stroke={strokeColor}
+                  strokeWidth="1.8"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  opacity="0.82"
+                />
+                {pts.map((p, i) => (
+                  <circle
+                    key={i}
+                    cx={p[0]}
+                    cy={p[1]}
+                    r="3.8"
+                    fill="#edeef2"
+                    stroke={strokeColor}
+                    strokeWidth="1.7"
+                  />
+                ))}
+              </svg>
+              <div className="eq-freq-row">
+                {EQ_LABELS.map((lbl) => (
+                  <span key={lbl}>{lbl}</span>
+                ))}
+              </div>
+              <div className="eq-range-row">
+                <span>Baja</span>
+                <span>Media</span>
+                <span>Alta</span>
+              </div>
+            </div>
+
+            {!bhInstalled && (
+              <div className="eq-hint">
+                Instala BlackHole 2ch (requiere tu contraseña en Kitty) para aplicar este EQ a todo el audio de macOS.
+              </div>
+            )}
+            {bhInstalled && eqData.mic_denied && (
+              <div className="eq-hint">
+                Permite acceso al Micrófono para SequoiaEQ en Ajustes → Privacidad → Micrófono.
+              </div>
+            )}
+          </div>
+
+          <div className="find-row">
+            <span className="hw-label" style={{ fontSize: 10.8, opacity: 0.78 }}>
+              Encontrar
+            </span>
+            <div className="find-btns">
+              {finding ? (
+                <button
+                  className="audio-mini-btn audio-mini-btn-dark"
+                  onClick={() => execAction('audio-find-buds stop')}
+                >
+                  Detener ({finding === 'left' ? 'Izq' : finding === 'right' ? 'Der' : 'Ambos'})
+                </button>
+              ) : (
+                <>
+                  <button
+                    className="audio-mini-btn"
+                    title="Emitir tono solo en auricular izquierdo"
+                    onClick={() => execAction('audio-find-buds left')}
+                  >
+                    Izq
+                  </button>
+                  <button
+                    className="audio-mini-btn"
+                    title="Emitir tono solo en auricular derecho"
+                    onClick={() => execAction('audio-find-buds right')}
+                  >
+                    Der
+                  </button>
+                  <button
+                    className="audio-mini-btn"
+                    title="Emitir tono en ambos auriculares"
+                    onClick={() => execAction('audio-find-buds both')}
+                  >
+                    Ambos
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+      <div className="dock-trigger">
+        <span className={`dot ${btConnected ? 'dot-live' : eqRunning ? 'dot-warn' : ''}`} />
+        <span>Audio</span>
+        {triggerMeta && <span className="dock-meta">{triggerMeta}</span>}
+      </div>
+    </div>
+  );
+};
+
 export const render = ({ output, error }) => {
   if (error) {
     return (
@@ -821,12 +1635,20 @@ export const render = ({ output, error }) => {
   };
   const compute = hw.compute || {};
   const net = hw.network || { ip: '', iface: 'Sin red' };
+  const netSpeed = hw.net_speed || {};
+  const speedtest = netSpeed.speedtest || null;
+  const speedtestRunning = Boolean(speedtest && speedtest.running);
+  const hasSpeedtestResult = Boolean(speedtest && !speedtestRunning && speedtest.dl_mbps > 0);
   const disk = hw.disk || { used_gb: 0, total_gb: 0, free_gb: 0, pct: 0 };
   const midiConnected = (hw.midi || []).length > 0;
   const serialConnected = (hw.serial || []).length > 0;
   const hwConnected = midiConnected || serialConnected;
   const anyRepoDirty = repos.some((r) => r.dirty > 0 || r.ahead > 0);
   const agendaCount = (cal.events || []).length + (tasks.open_total || 0);
+  const lock = pomo.social_lock || {};
+  const lockActive = Boolean(lock.active);
+  const lockReasonLabel =
+    lock.reason === 'manual' ? 'Manual' : lock.reason === 'pomodoro' ? 'Pomodoro' : 'Inactivo';
 
   const phaseSub =
     pomo.state === 'short_break' ? 'Descanso' : pomo.state === 'long_break' ? 'Pausa larga' : '';
@@ -911,11 +1733,45 @@ export const render = ({ output, error }) => {
                 </button>
               </div>
             </div>
+
+            <div className="lock-bar">
+              <div className="lock-left">
+                <LockIcon />
+                <span className={`dot ${lockActive ? 'dot-live' : ''}`} />
+                <span className="hw-label" style={{ fontSize: 11 }}>Lock</span>
+                <span className="lock-meta">
+                  {lockReasonLabel}
+                  {lock.blocked_today > 0 ? ` · ${lock.blocked_today}` : ''}
+                </span>
+              </div>
+              <div className="btn-group">
+                <button
+                  className={`ghost ${lock.link_pomodoro ? 'ghost-active' : ''}`}
+                  style={{ fontSize: 10, padding: '3px 7px' }}
+                  title="Activar automáticamente en sesiones de Pomodoro"
+                  onClick={() => execAction('lock-link-toggle')}
+                >
+                  Pomo
+                </button>
+                <button
+                  className={`ghost ${lock.manual_lock ? 'ghost-active' : ''}`}
+                  style={{ fontSize: 10, padding: '3px 7px' }}
+                  title="Modo Lock manual en Chrome (Alt+B)"
+                  onClick={() => execAction('lock-toggle')}
+                >
+                  {lock.manual_lock ? 'ON' : 'OFF'}
+                </button>
+              </div>
+            </div>
+            <div className="lock-sites">
+              Chrome: Facebook · Instagram · LinkedIn · TikTok
+            </div>
           </div>
         </div>
         <div className="dock-trigger">
           <span className={`dot ${pomo.running ? 'dot-live' : ''}`} />
           <span>Enfoque</span>
+          {lockActive && <LockIcon size={11} className="lock-icon" />}
           {pomo.running && <span className="dock-meta">{pomo.remaining_fmt}</span>}
         </div>
       </div>
@@ -1095,13 +1951,6 @@ export const render = ({ output, error }) => {
               </div>
               <div className="hdr-actions">
                 <button
-                  className="ghost"
-                  title="Recortar ecuación offline (Alt+M)"
-                  onClick={() => execAction('kandly-snip')}
-                >
-                  Snip
-                </button>
-                <button
                   className="ghost ghost-icon"
                   title="Actualizar Kandly"
                   onClick={() => execAction('force-refresh kandly')}
@@ -1123,7 +1972,7 @@ export const render = ({ output, error }) => {
                   </span>
                 </div>
 
-                <div className="muted" style={{ fontSize: 11, marginBottom: 6 }}>
+                <div className="muted" style={{ fontSize: 11, marginBottom: 8 }}>
                   {kandlyIpad.bridge_connected
                     ? 'iPad en vivo (Apple Pencil listo)'
                     : kandlyIpad.connected_recently
@@ -1131,6 +1980,32 @@ export const render = ({ output, error }) => {
                     : kandly.bonjour?.active
                     ? 'Bonjour _kandly._tcp · esperando iPad'
                     : 'Solo local (:8765)'}
+                </div>
+
+                <div className="controls" style={{ marginBottom: 2 }}>
+                  <div className="btn-group">
+                    <button
+                      className="pill-primary pill-compact"
+                      title="Abrir Kandly en el navegador (http://127.0.0.1:8765)"
+                      onClick={() => execAction('kandly-open-web')}
+                    >
+                      Abrir Web
+                    </button>
+                    <button
+                      className="ghost"
+                      title="Mostrar código QR para conectar tu iPad"
+                      onClick={() => execAction('kandly-show-qr')}
+                    >
+                      QR iPad
+                    </button>
+                    <button
+                      className="ghost"
+                      title="Recortar ecuación offline (Alt+M)"
+                      onClick={() => execAction('kandly-snip')}
+                    >
+                      Snip
+                    </button>
+                  </div>
                 </div>
 
                 <div className="hairline" />
@@ -1189,12 +2064,28 @@ export const render = ({ output, error }) => {
                 <div className="muted" style={{ marginBottom: 8 }}>
                   Worker local inactivo en 127.0.0.1:8765
                 </div>
-                <button
-                  className="pill-primary"
-                  onClick={() => execAction('kandly-start-server')}
-                >
-                  Iniciar daemon
-                </button>
+                <div className="btn-group">
+                  <button
+                    className="pill-primary pill-compact"
+                    onClick={() => execAction('kandly-start-server')}
+                  >
+                    Iniciar daemon
+                  </button>
+                  <button
+                    className="ghost"
+                    title="Abrir Kandly en el navegador (http://127.0.0.1:8765)"
+                    onClick={() => execAction('kandly-open-web')}
+                  >
+                    Abrir Web
+                  </button>
+                  <button
+                    className="ghost"
+                    title="Mostrar código QR para conectar tu iPad"
+                    onClick={() => execAction('kandly-show-qr')}
+                  >
+                    QR iPad
+                  </button>
+                </div>
               </div>
             )}
           </div>
@@ -1299,7 +2190,10 @@ export const render = ({ output, error }) => {
         </div>
       </div>
 
-      {/* 5. DISPOSITIVOS Y SISTEMA */}
+      {/* 5. AUDIO (Bluetooth + Global EQ) */}
+      <AudioDockItem audio={data.audio} popStyle={popStyle} fgColor={theme.foreground} />
+
+      {/* 6. DISPOSITIVOS Y SISTEMA */}
       <div className="dock-item">
         <div className="popover-wrap">
           <div className="popover-card" style={popStyle}>
@@ -1330,6 +2224,34 @@ export const render = ({ output, error }) => {
               </div>
               {net.ip && <span className="copy-hint">Copiar</span>}
             </div>
+
+            <div className="row" style={hasSpeedtestResult ? { borderBottom: 'none', paddingBottom: 3 } : undefined}>
+              <div className="hw-left">
+                <span className={`dot ${speedtestRunning ? 'dot-warn' : net.ip ? 'dot-live' : ''}`} />
+                <span className="hw-label">Veloc.</span>
+                <span className={`hw-val ${net.ip ? 'mono' : 'hw-val-muted'}`} style={{ fontSize: 10.5 }}>
+                  {speedtestRunning
+                    ? 'Midiendo…'
+                    : net.ip
+                    ? `↓ ${netSpeed.rx_text || '0 B/s'} · ↑ ${netSpeed.tx_text || '0 B/s'}`
+                    : 'Sin red'}
+                </span>
+              </div>
+              {net.ip && !speedtestRunning && (
+                <button
+                  className="net-test-btn"
+                  title="Medir velocidad real (networkQuality)"
+                  onClick={() => execAction('net-speedtest')}
+                >
+                  Test
+                </button>
+              )}
+            </div>
+            {hasSpeedtestResult && (
+              <div className="speed-sub mono">
+                Test {speedtest.updated_at}: ↓ {speedtest.dl_mbps} · ↑ {speedtest.ul_mbps} Mbps · {speedtest.rtt_ms} ms
+              </div>
+            )}
 
             <div className="row">
               <div className="hw-left">
