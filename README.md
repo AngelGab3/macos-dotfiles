@@ -145,7 +145,7 @@ open -a AeroSpace
 
 | Atajo | Acción |
 | :--- | :--- |
-| `Alt + Q` | Abrir nueva ventana de Kitty |
+| `Alt + Enter` | Abrir nueva ventana de Kitty |
 | `Alt + E` | Abrir Finder en `~` |
 | `Alt + W` | Rotar wallpaper y recargar colores Pywal16 en todo el sistema |
 | `Alt + D` | Activar / desactivar Modo Lectura (escala de grises) |
