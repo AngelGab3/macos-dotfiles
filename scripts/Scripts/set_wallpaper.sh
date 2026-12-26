@@ -98,6 +98,11 @@ if pgrep -fi "bersicht\.app" >/dev/null 2>&1; then
     osascript -e 'tell application id "tracesOf.Uebersicht" to refresh' >/dev/null 2>&1 || true
 fi
 
+# 8b. Reload Pywal16 palette in Ada overlay if running
+if pgrep -f "Ada\.app/Contents/MacOS/Ada" >/dev/null 2>&1 && [ -x "$HOME/Scripts/ada/ada_ctl.sh" ]; then
+    "$HOME/Scripts/ada/ada_ctl.sh" theme-reload >/dev/null 2>&1 || true
+fi
+
 # 9. macOS Notification
 WALLPAPER_NAME=$(basename "$ABSOLUTE_WALLPAPER")
 osascript -e "display notification \"Wallpaper: $WALLPAPER_NAME\" with title \"Aesthetics Updated\"" >/dev/null 2>&1 || true

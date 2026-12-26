@@ -1,0 +1,25 @@
+{
+  "name": "sequoia-assistant",
+  "displayName": "Sequoia Assistant (Ada)",
+  "version": "1.0.0",
+  "description": "Control nativo del entorno macOS Sequoia (AeroSpace, Pomodoro, Social Lock, Modo Lectura, YouTube Audio, Audio EQ, Kandly, Obsidian y plugins conectados) y protocolo de voz para Ada.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Activa el pomodoro y el modo lectura",
+    "Qué tengo en mi calendario hoy y qué tareas pendientes hay en mi nota diaria",
+    "Pon música lo-fi en el reproductor de YouTube"
+  ],
+  "author": {
+    "name": "AngelGab3"
+  },
+  "keywords": [
+    "macos",
+    "sequoia",
+    "ada",
+    "voice-assistant",
+    "aerospace",
+    "obsidian",
+    "kandly",
+    "pomodoro"
+  ]
+}

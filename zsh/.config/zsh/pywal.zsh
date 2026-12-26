@@ -56,6 +56,14 @@ f() {
 }
 
 # Antigravity CLI helpers (Sequoia terminal workflow)
+ada() {
+  if [[ $# -eq 0 ]]; then
+    "$HOME/Scripts/ada/ada_ctl.sh" toggle
+    return $?
+  fi
+  /usr/bin/python3 "$HOME/Scripts/ada/ada_router.py" "$@"
+}
+
 ask() {
   if [[ $# -eq 0 ]]; then
     echo "Uso: ask <pregunta>" >&2
