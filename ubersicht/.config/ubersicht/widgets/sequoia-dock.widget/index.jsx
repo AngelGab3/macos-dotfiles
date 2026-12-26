@@ -39,20 +39,8 @@ export const className = css`
     display: inline-flex;
     align-items: center;
     gap: 2px;
-    padding: 6px 8px;
+    padding: 7px 9px;
     border-radius: 20px;
-    background-color: transparent;
-    background-image: none;
-    border: 1px solid transparent;
-    box-shadow: none;
-    backdrop-filter: none;
-    -webkit-backdrop-filter: none;
-    transition:
-      background-color 240ms ease,
-      border-color 240ms ease,
-      box-shadow 260ms ease,
-      backdrop-filter 240ms ease,
-      -webkit-backdrop-filter 240ms ease;
     overflow: visible;
   }
 
@@ -65,15 +53,42 @@ export const className = css`
     height: 1px;
     background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.22), transparent);
     pointer-events: none;
+    z-index: 2;
     transition: opacity 200ms ease;
+  }
+
+  .dock-bar::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    pointer-events: none;
+    z-index: 0;
+    background-color: transparent;
+    background-image: none;
+    border: 1px solid transparent;
+    box-shadow: none;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    transition:
+      background-color 240ms ease,
+      border-color 240ms ease,
+      box-shadow 260ms ease,
+      backdrop-filter 240ms ease,
+      -webkit-backdrop-filter 240ms ease;
+  }
+
+  .dock-bar > * {
+    position: relative;
+    z-index: 1;
   }
 
   .dock-bar:hover::before {
     opacity: 0;
   }
 
-  .dock-bar:hover {
-    background-color: rgba(14, 15, 20, 0.52);
+  .dock-bar:hover::after {
+    background-color: rgba(14, 15, 20, 0.56);
     backdrop-filter: blur(38px) saturate(190%) brightness(1.06);
     -webkit-backdrop-filter: blur(38px) saturate(190%) brightness(1.06);
     border-color: rgba(255, 255, 255, 0.22);
@@ -94,6 +109,10 @@ export const className = css`
     position: relative;
     display: flex;
     align-items: center;
+  }
+
+  .dock-item:hover {
+    z-index: 40;
   }
 
   .dock-trigger {
@@ -179,28 +198,84 @@ export const className = css`
     transform: translateX(-50%) translateY(0) scale(1);
   }
 
+  .popover-wrap-right {
+    left: auto;
+    right: -52px;
+    transform: translateY(8px) scale(0.985);
+  }
+
+  .dock-item:hover .popover-wrap-right {
+    transform: translateY(0) scale(1);
+  }
+
+  .popover-wrap-shift-left {
+    left: 50%;
+    transform: translateX(-58%) translateY(8px) scale(0.985);
+  }
+
+  .dock-item:hover .popover-wrap-shift-left {
+    transform: translateX(-58%) translateY(0) scale(1);
+  }
+
   .popover-card {
     width: 318px;
     border-radius: 16px;
     padding: 15px 17px;
     backdrop-filter: blur(42px) saturate(195%) brightness(1.06);
     -webkit-backdrop-filter: blur(42px) saturate(195%) brightness(1.06);
-    border: 1px solid rgba(255, 255, 255, 0.24);
+    border: 1px solid rgba(255, 255, 255, 0.22);
     box-shadow:
-      0 24px 56px rgba(0, 0, 0, 0.62),
-      inset 0 1px 0 rgba(255, 255, 255, 0.36),
-      inset 0 -1px 0 rgba(255, 255, 255, 0.10),
-      inset 0 0 24px rgba(255, 255, 255, 0.06);
+      0 26px 60px rgba(0, 0, 0, 0.78),
+      inset 0 1px 0 rgba(255, 255, 255, 0.30),
+      inset 0 -1px 0 rgba(255, 255, 255, 0.08),
+      inset 0 0 24px rgba(255, 255, 255, 0.04);
     background-image: linear-gradient(
       135deg,
-      rgba(255, 255, 255, 0.13) 0%,
-      rgba(255, 255, 255, 0.02) 48%,
-      rgba(255, 255, 255, 0.06) 100%
+      rgba(255, 255, 255, 0.09) 0%,
+      rgba(255, 255, 255, 0.015) 48%,
+      rgba(255, 255, 255, 0.045) 100%
     );
   }
 
   .popover-card-narrow {
     width: 306px;
+  }
+
+  .popover-card-wide {
+    width: 556px;
+  }
+
+  .popover-card-wide-sm {
+    width: 528px;
+  }
+
+  .pop-cols {
+    display: grid;
+    grid-template-columns: 1fr 1px 1fr;
+    gap: 15px;
+    align-items: start;
+  }
+
+  .pop-cols-sys {
+    grid-template-columns: 1fr 1px 1.12fr;
+    align-items: center;
+  }
+
+  .pop-cols-audio {
+    grid-template-columns: 1fr 1px 1.14fr;
+    align-items: start;
+  }
+
+  .pop-col {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .pop-vsep {
+    width: 1px;
+    align-self: stretch;
+    background: rgba(255, 255, 255, 0.08);
   }
 
   .card-header {
@@ -775,7 +850,7 @@ export const className = css`
 
   /* Audio / Bluetooth / Global EQ module */
   .popover-card-audio {
-    width: 336px;
+    width: 556px;
   }
 
   .batt-pill {
@@ -825,7 +900,7 @@ export const className = css`
   }
 
   .audio-list {
-    max-height: 106px;
+    max-height: 120px;
     overflow-y: auto;
     margin: 0 -4px;
     padding: 0 4px;
@@ -933,6 +1008,12 @@ export const className = css`
     margin-top: 9px;
     padding-top: 8px;
     border-top: 1px solid rgba(255, 255, 255, 0.08);
+  }
+
+  .audio-section-col {
+    margin-top: 0;
+    padding-top: 0;
+    border-top: none;
   }
 
   .audio-sec-head {
@@ -1075,9 +1156,9 @@ export const className = css`
   }
 
   .chem-wrap {
-    margin-top: 10px;
-    padding-top: 10px;
-    border-top: 1px solid rgba(255, 255, 255, 0.08);
+    margin-top: 0;
+    padding-top: 0;
+    border-top: none;
   }
 
   .chem-svg {
@@ -1085,6 +1166,42 @@ export const className = css`
     height: auto;
     display: block;
     overflow: visible;
+  }
+
+  .chem-footer {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 10px;
+    margin-top: 6px;
+    padding-top: 6px;
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
+  }
+
+  .chem-stat {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    min-width: 0;
+  }
+
+  .chem-stat-right {
+    text-align: right;
+    align-items: flex-end;
+  }
+
+  .chem-stat-k {
+    font-size: 8.3px;
+    font-weight: 600;
+    letter-spacing: 0.05em;
+    opacity: 0.56;
+  }
+
+  .chem-stat-v {
+    font-size: 9.8px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
   }
 `;
 
@@ -1175,10 +1292,24 @@ const CaffeineMonitor = ({ compute = {}, disk = {}, theme = {} }) => {
     <div className="chem-wrap">
       <svg
         className="chem-svg"
-        viewBox="0 0 284 194"
+        viewBox="0 0 284 186"
         role="img"
         aria-label="Monitor de sistema en estructura de cafeína"
       >
+        <defs>
+          <mask id="caffeine-n-mask">
+            <rect x="0" y="0" width="284" height="186" fill="white" />
+            {[
+              [79.9, 78],
+              [118, 144],
+              [198.0, 64.4],
+              [198.0, 135.6],
+            ].map(([nx, ny]) => (
+              <circle key={`mask-${nx}-${ny}`} cx={nx} cy={ny} r="8" fill="black" />
+            ))}
+          </mask>
+        </defs>
+
         {/* Top metadata */}
         <text x="4" y="13" fill={fg} fontSize="10" fontWeight="600" {...labelFont}>
           macOS
@@ -1202,65 +1333,65 @@ const CaffeineMonitor = ({ compute = {}, disk = {}, theme = {} }) => {
         <polygon points={hexPts} fill={fg} fillOpacity={cpuFillOp} stroke="none" />
         <polygon points={pentPts} fill={fg} fillOpacity={memFillOp} stroke="none" />
 
-        {/* Ring skeletons */}
-        <polygon points={hexPts} fill="none" {...strokeProps} />
-        <polygon points={pentPts} fill="none" {...strokeProps} />
+        {/* Masked ring skeletons, double bonds, carbonyls, and methyl lines */}
+        <g mask="url(#caffeine-n-mask)">
+          <polygon points={hexPts} fill="none" {...strokeProps} />
+          <polygon points={pentPts} fill="none" {...strokeProps} />
 
-        {/* Double bonds inside rings: C5=C4 and C8=N9 */}
-        <line x1="150.5" y1="82" x2="150.5" y2="118" {...strokeProps} strokeWidth="1.4" />
-        <line x1="216.2" y1="100.5" x2="196.2" y2="128.0" {...strokeProps} strokeWidth="1.4" />
+          {/* Double bonds inside rings: C5=C4 and C8=N9 */}
+          <line x1="150.5" y1="82" x2="150.5" y2="118" {...strokeProps} strokeWidth="1.4" />
+          <line x1="216.2" y1="100.5" x2="196.2" y2="128.0" {...strokeProps} strokeWidth="1.4" />
 
-        {/* C6=O carbonyl (vertical) */}
-        <line x1="115.6" y1="56" x2="115.6" y2="34" {...strokeProps} strokeWidth="1.5" />
-        <line x1="120.4" y1="56" x2="120.4" y2="34" {...strokeProps} strokeWidth="1.5" />
+          {/* C6=O carbonyl (vertical) */}
+          <line x1="115.6" y1="56" x2="115.6" y2="34" {...strokeProps} strokeWidth="1.5" />
+          <line x1="120.4" y1="56" x2="120.4" y2="34" {...strokeProps} strokeWidth="1.5" />
+
+          {/* C2=O carbonyl (down-left) */}
+          <line x1="78.7" y1="119.9" x2="56.8" y2="132.5" {...strokeProps} strokeWidth="1.5" />
+          <line x1="81.1" y1="124.1" x2="59.2" y2="136.7" {...strokeProps} strokeWidth="1.5" />
+
+          {/* Methyl substituent bonds: N1-CH3, N3-CH3, N7-CH3 */}
+          <line x1="79.9" y1="78" x2="56" y2="64" {...strokeProps} />
+          <line x1="118" y1="144" x2="118" y2="169" {...strokeProps} />
+          <line x1="198.0" y1="64.4" x2="214.5" y2="42.0" {...strokeProps} />
+        </g>
+
         <text x="118" y="27" textAnchor="middle" fill={fg} fontSize="11.5" fontWeight="700" {...labelFont}>
           O
         </text>
-
-        {/* C2=O carbonyl (down-left) */}
-        <line x1="78.7" y1="119.9" x2="56.8" y2="132.5" {...strokeProps} strokeWidth="1.5" />
-        <line x1="81.1" y1="124.1" x2="59.2" y2="136.7" {...strokeProps} strokeWidth="1.5" />
         <text x="49" y="143" textAnchor="middle" fill={fg} fontSize="11.5" fontWeight="700" {...labelFont}>
           O
         </text>
 
-        {/* Methyl substituents: N1-CH3, N3-CH3, N7-CH3 */}
-        <line x1="79.9" y1="78" x2="56" y2="64" {...strokeProps} />
         <text x="41" y="63" textAnchor="middle" fill={fg} fontSize="10" fontWeight="600" {...labelFont}>
           H₃C
         </text>
-
-        <line x1="118" y1="144" x2="118" y2="169" {...strokeProps} />
         <text x="118" y="182" textAnchor="middle" fill={fg} fontSize="10" fontWeight="600" {...labelFont}>
           CH₃
         </text>
-
-        <line x1="198.0" y1="64.4" x2="214.5" y2="42.0" {...strokeProps} />
         <text x="226" y="36" textAnchor="middle" fill={fg} fontSize="10" fontWeight="600" {...labelFont}>
           CH₃
         </text>
 
-        {/* Heteroatom Nitrogen nodes with clean background halos */}
+        {/* Heteroatom Nitrogen labels cut cleanly via SVG mask */}
         {[
           [79.9, 78],
           [118, 144],
           [198.0, 64.4],
           [198.0, 135.6],
         ].map(([nx, ny]) => (
-          <g key={`${nx}-${ny}`}>
-            <circle cx={nx} cy={ny} r="7.5" fill={bg} stroke="none" />
-            <text
-              x={nx}
-              y={ny + 4}
-              textAnchor="middle"
-              fill={fg}
-              fontSize="11.5"
-              fontWeight="700"
-              {...labelFont}
-            >
-              N
-            </text>
-          </g>
+          <text
+            key={`${nx}-${ny}`}
+            x={nx}
+            y={ny + 4}
+            textAnchor="middle"
+            fill={fg}
+            fontSize="11.5"
+            fontWeight="700"
+            {...labelFont}
+          >
+            N
+          </text>
         ))}
 
         {/* CPU metric inside 6-membered ring */}
@@ -1290,8 +1421,8 @@ const CaffeineMonitor = ({ compute = {}, disk = {}, theme = {} }) => {
 
         {/* RAM metric inside 5-membered ring */}
         <text
-          x="186.5"
-          y="90"
+          x="184"
+          y="88"
           textAnchor="middle"
           fill={muted}
           fontSize="8.2"
@@ -1302,8 +1433,8 @@ const CaffeineMonitor = ({ compute = {}, disk = {}, theme = {} }) => {
           RAM
         </text>
         <text
-          x="186.5"
-          y="106"
+          x="184"
+          y="103"
           textAnchor="middle"
           fill={fg}
           fontSize="13"
@@ -1313,40 +1444,27 @@ const CaffeineMonitor = ({ compute = {}, disk = {}, theme = {} }) => {
           {memPct}%
         </text>
         <text
-          x="186.5"
-          y="118"
+          x="184"
+          y="114.5"
           textAnchor="middle"
           fill={muted}
-          fontSize="7.4"
+          fontSize="7.2"
           {...labelFont}
         >
           {memUsed}/{memTotal}G
         </text>
-
-        {/* Bottom metadata: Disk & Swap */}
-        <text x="4" y="172" fill={muted} fontSize="8.3" fontWeight="600" letterSpacing="0.05em" {...labelFont}>
-          DISCO
-        </text>
-        <text x="4" y="185" fill={fg} fontSize="9.5" fontWeight="600" {...labelFont}>
-          {diskFree}G libres ({diskPct}%)
-        </text>
-
-        <text
-          x="280"
-          y="172"
-          textAnchor="end"
-          fill={muted}
-          fontSize="8.3"
-          fontWeight="600"
-          letterSpacing="0.05em"
-          {...labelFont}
-        >
-          SWAP
-        </text>
-        <text x="280" y="185" textAnchor="end" fill={fg} fontSize="9.5" fontWeight="600" {...labelFont}>
-          {swapLabel}
-        </text>
       </svg>
+
+      <div className="chem-footer mono">
+        <div className="chem-stat">
+          <span className="chem-stat-k">DISCO</span>
+          <span className="chem-stat-v">{diskFree}G libres ({diskPct}%)</span>
+        </div>
+        <div className="chem-stat chem-stat-right">
+          <span className="chem-stat-k">SWAP</span>
+          <span className="chem-stat-v">{swapLabel}</span>
+        </div>
+      </div>
     </div>
   );
 };
@@ -1553,12 +1671,12 @@ const AudioDockItem = ({ audio, popStyle, fgColor }) => {
 
   return (
     <div className="dock-item">
-      <div className="popover-wrap">
+      <div className="popover-wrap popover-wrap-shift-left">
         <div className="popover-card popover-card-audio" style={popStyle}>
-          <div className="card-header" style={{ marginBottom: 7 }}>
+          <div className="card-header" style={{ marginBottom: 8 }}>
             <div className="title-wrap">
               <span className={`dot ${btConnected ? 'dot-live' : eqRunning ? 'dot-warn' : ''}`} />
-              <span className="title" style={{ maxWidth: 195, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              <span className="title" style={{ maxWidth: 360, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                 {safeAudio.active_device || 'Audio'}
               </span>
             </div>
@@ -1584,255 +1702,263 @@ const AudioDockItem = ({ audio, popStyle, fgColor }) => {
             </div>
           </div>
 
-          <div className="audio-list">
-            {btDevices.filter((d) => d.connected).map((d) => {
-              const isOut = String(curOutput).toLowerCase() === String(d.name).toLowerCase();
-              return (
-                <div
-                  key={d.address}
-                  className={`audio-row ${isOut ? 'audio-row-active' : ''}`}
-                  title="Clic para usar como salida de audio"
-                  onClick={() => execAction(`audio-set-output ${sq(d.name)}`)}
-                >
-                  <div className="audio-row-left">
-                    <span className="dot dot-live" />
-                    <span className="audio-row-name">{d.name}</span>
+          <div className="pop-cols pop-cols-audio">
+            <div className="pop-col">
+              <div className="audio-list">
+                {btDevices.filter((d) => d.connected).map((d) => {
+                  const isOut = String(curOutput).toLowerCase() === String(d.name).toLowerCase();
+                  return (
+                    <div
+                      key={d.address}
+                      className={`audio-row ${isOut ? 'audio-row-active' : ''}`}
+                      title="Clic para usar como salida de audio"
+                      onClick={() => execAction(`audio-set-output ${sq(d.name)}`)}
+                    >
+                      <div className="audio-row-left">
+                        <span className="dot dot-live" />
+                        <span className="audio-row-name">{d.name}</span>
+                      </div>
+                      <div className="audio-row-right">
+                        {typeof d.battery === 'number' && (
+                          <span className="audio-batt-mini">{d.battery}%</span>
+                        )}
+                        <button
+                          className="audio-mini-btn"
+                          title="Desconectar Bluetooth"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            execAction(`audio-bt-disconnect ${sq(d.address)}`);
+                          }}
+                        >
+                          Desconectar
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+
+                {nonBtOutputs.map((outName) => {
+                  const isOut = String(curOutput).toLowerCase() === String(outName).toLowerCase();
+                  return (
+                    <div
+                      key={outName}
+                      className={`audio-row ${isOut ? 'audio-row-active' : ''}`}
+                      title="Clic para usar como salida de audio"
+                      onClick={() => execAction(`audio-set-output ${sq(outName)}`)}
+                    >
+                      <div className="audio-row-left">
+                        <span className={`dot ${isOut ? 'dot-live' : ''}`} />
+                        <span className="audio-row-name">{outName}</span>
+                      </div>
+                      <div className="audio-row-right">
+                        {isOut && <span className="audio-batt-mini">Activa</span>}
+                      </div>
+                    </div>
+                  );
+                })}
+
+                {btDevices.filter((d) => !d.connected).map((d) => (
+                  <div
+                    key={d.address}
+                    className="audio-row"
+                    onClick={() => execAction(`audio-bt-connect ${sq(d.address)} ${sq(d.name)}`)}
+                  >
+                    <div className="audio-row-left">
+                      <span className="dot" />
+                      <span className="audio-row-name audio-row-name-muted">{d.name}</span>
+                    </div>
+                    <div className="audio-row-right">
+                      <button
+                        className="audio-mini-btn"
+                        title="Conectar dispositivo Bluetooth"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          execAction(`audio-bt-connect ${sq(d.address)} ${sq(d.name)}`);
+                        }}
+                      >
+                        Conectar
+                      </button>
+                    </div>
                   </div>
-                  <div className="audio-row-right">
-                    {typeof d.battery === 'number' && (
-                      <span className="audio-batt-mini">{d.battery}%</span>
-                    )}
+                ))}
+              </div>
+
+              <div className="audio-mic-row">
+                <span className="hw-label" style={{ fontSize: 10.8, opacity: 0.78 }}>
+                  Micrófono MacBook
+                </span>
+                <button
+                  className={`audio-mini-btn ${micLocked ? 'audio-mini-btn-dark' : ''}`}
+                  title="Fijar micrófono interno para evitar caída a 16 kHz en Bluetooth"
+                  onClick={() => execAction('audio-toggle-mic')}
+                >
+                  {micLocked ? 'Fijo' : 'Auto'}
+                </button>
+              </div>
+
+              <div className="find-row">
+                <span className="hw-label" style={{ fontSize: 10.8, opacity: 0.78 }}>
+                  Encontrar
+                </span>
+                <div className="find-btns">
+                  {finding ? (
+                    <button
+                      className="audio-mini-btn audio-mini-btn-dark"
+                      onClick={() => execAction('audio-find-buds stop')}
+                    >
+                      Detener ({finding === 'left' ? 'Izq' : finding === 'right' ? 'Der' : 'Ambos'})
+                    </button>
+                  ) : (
+                    <>
+                      <button
+                        className="audio-mini-btn"
+                        title="Emitir tono solo en auricular izquierdo"
+                        onClick={() => execAction('audio-find-buds left')}
+                      >
+                        Izq
+                      </button>
+                      <button
+                        className="audio-mini-btn"
+                        title="Emitir tono solo en auricular derecho"
+                        onClick={() => execAction('audio-find-buds right')}
+                      >
+                        Der
+                      </button>
+                      <button
+                        className="audio-mini-btn"
+                        title="Emitir tono en ambos auriculares"
+                        onClick={() => execAction('audio-find-buds both')}
+                      >
+                        Ambos
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <div className="pop-vsep" />
+
+            <div className="pop-col">
+              <div className="audio-section audio-section-col">
+                <div className="audio-sec-head">
+                  <span className="audio-sec-title">Ecualizador</span>
+                  {bhInstalled ? (
+                    <button
+                      className={`audio-mini-btn ${eqRunning ? 'audio-mini-btn-dark' : ''}`}
+                      title="Activar/desactivar ecualizador global vía BlackHole 2ch"
+                      onClick={() => execAction('audio-eq-toggle')}
+                    >
+                      EQ Global: {eqRunning ? 'ON' : 'OFF'}
+                    </button>
+                  ) : (
                     <button
                       className="audio-mini-btn"
-                      title="Desconectar Bluetooth"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        execAction(`audio-bt-disconnect ${sq(d.address)}`);
-                      }}
+                      title="Abre Kitty para instalar el driver virtual BlackHole 2ch"
+                      onClick={() => execAction('audio-install-blackhole')}
                     >
-                      Desconectar
+                      Instalar BlackHole 2ch
                     </button>
-                  </div>
+                  )}
                 </div>
-              );
-            })}
 
-            {nonBtOutputs.map((outName) => {
-              const isOut = String(curOutput).toLowerCase() === String(outName).toLowerCase();
-              return (
-                <div
-                  key={outName}
-                  className={`audio-row ${isOut ? 'audio-row-active' : ''}`}
-                  title="Clic para usar como salida de audio"
-                  onClick={() => execAction(`audio-set-output ${sq(outName)}`)}
-                >
-                  <div className="audio-row-left">
-                    <span className={`dot ${isOut ? 'dot-live' : ''}`} />
-                    <span className="audio-row-name">{outName}</span>
-                  </div>
-                  <div className="audio-row-right">
-                    {isOut && <span className="audio-batt-mini">Activa</span>}
-                  </div>
+                <div className="eq-preset-grid">
+                  {EQ_PRESET_NAMES.map((name) => (
+                    <button
+                      key={name}
+                      className={`eq-pill ${preset === name ? 'eq-pill-active' : ''}`}
+                      onClick={() => handlePresetClick(name)}
+                    >
+                      {name}
+                    </button>
+                  ))}
                 </div>
-              );
-            })}
 
-            {btDevices.filter((d) => !d.connected).map((d) => (
-              <div
-                key={d.address}
-                className="audio-row"
-                onClick={() => execAction(`audio-bt-connect ${sq(d.address)} ${sq(d.name)}`)}
-              >
-                <div className="audio-row-left">
-                  <span className="dot" />
-                  <span className="audio-row-name audio-row-name-muted">{d.name}</span>
-                </div>
-                <div className="audio-row-right">
-                  <button
-                    className="audio-mini-btn"
-                    title="Conectar dispositivo Bluetooth"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      execAction(`audio-bt-connect ${sq(d.address)} ${sq(d.name)}`);
+                <div className="eq-svg-wrap">
+                  <svg
+                    ref={svgRef}
+                    width="100%"
+                    viewBox={`0 0 ${W} ${H}`}
+                    style={{ display: 'block' }}
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      draggingRef.current = true;
+                      updateFromClientPos(e.clientX, e.clientY, -1);
                     }}
                   >
-                    Conectar
-                  </button>
+                    <defs>
+                      <linearGradient id="seqEqFill" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0%" stopColor={strokeColor} stopOpacity="0.26" />
+                        <stop offset="100%" stopColor={strokeColor} stopOpacity="0.02" />
+                      </linearGradient>
+                    </defs>
+                    <line
+                      x1={PAD_X}
+                      y1={H / 2}
+                      x2={W - PAD_X}
+                      y2={H / 2}
+                      stroke={strokeColor}
+                      strokeOpacity="0.14"
+                      strokeWidth="1"
+                      strokeDasharray="2 3"
+                    />
+                    {EQ_LABELS.map((lbl, i) => (
+                      <line
+                        key={lbl}
+                        x1={bandX(i)}
+                        y1={PAD_Y - 2}
+                        x2={bandX(i)}
+                        y2={H - PAD_Y + 4}
+                        stroke={strokeColor}
+                        strokeOpacity="0.1"
+                        strokeWidth="1"
+                      />
+                    ))}
+                    <path d={areaD} fill="url(#seqEqFill)" />
+                    <path
+                      d={lineD}
+                      fill="none"
+                      stroke={strokeColor}
+                      strokeWidth="1.8"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      opacity="0.82"
+                    />
+                    {pts.map((p, i) => (
+                      <circle
+                        key={i}
+                        cx={p[0]}
+                        cy={p[1]}
+                        r="3.8"
+                        fill="#edeef2"
+                        stroke={strokeColor}
+                        strokeWidth="1.7"
+                      />
+                    ))}
+                  </svg>
+                  <div className="eq-freq-row">
+                    {EQ_LABELS.map((lbl) => (
+                      <span key={lbl}>{lbl}</span>
+                    ))}
+                  </div>
+                  <div className="eq-range-row">
+                    <span>Baja</span>
+                    <span>Media</span>
+                    <span>Alta</span>
+                  </div>
                 </div>
+
+                {!bhInstalled && (
+                  <div className="eq-hint">
+                    Instala BlackHole 2ch (requiere tu contraseña en Kitty) para aplicar este EQ a todo el audio de macOS.
+                  </div>
+                )}
+                {bhInstalled && eqData.mic_denied && (
+                  <div className="eq-hint">
+                    Permite acceso al Micrófono para SequoiaEQ en Ajustes → Privacidad → Micrófono.
+                  </div>
+                )}
               </div>
-            ))}
-          </div>
-
-          <div className="audio-mic-row">
-            <span className="hw-label" style={{ fontSize: 10.8, opacity: 0.78 }}>
-              Micrófono MacBook
-            </span>
-            <button
-              className={`audio-mini-btn ${micLocked ? 'audio-mini-btn-dark' : ''}`}
-              title="Fijar micrófono interno para evitar caída a 16 kHz en Bluetooth"
-              onClick={() => execAction('audio-toggle-mic')}
-            >
-              {micLocked ? 'Fijo' : 'Auto'}
-            </button>
-          </div>
-
-          <div className="audio-section">
-            <div className="audio-sec-head">
-              <span className="audio-sec-title">Ecualizador</span>
-              {bhInstalled ? (
-                <button
-                  className={`audio-mini-btn ${eqRunning ? 'audio-mini-btn-dark' : ''}`}
-                  title="Activar/desactivar ecualizador global vía BlackHole 2ch"
-                  onClick={() => execAction('audio-eq-toggle')}
-                >
-                  EQ Global: {eqRunning ? 'ON' : 'OFF'}
-                </button>
-              ) : (
-                <button
-                  className="audio-mini-btn"
-                  title="Abre Kitty para instalar el driver virtual BlackHole 2ch"
-                  onClick={() => execAction('audio-install-blackhole')}
-                >
-                  Instalar BlackHole 2ch
-                </button>
-              )}
-            </div>
-
-            <div className="eq-preset-grid">
-              {EQ_PRESET_NAMES.map((name) => (
-                <button
-                  key={name}
-                  className={`eq-pill ${preset === name ? 'eq-pill-active' : ''}`}
-                  onClick={() => handlePresetClick(name)}
-                >
-                  {name}
-                </button>
-              ))}
-            </div>
-
-            <div className="eq-svg-wrap">
-              <svg
-                ref={svgRef}
-                width="100%"
-                viewBox={`0 0 ${W} ${H}`}
-                style={{ display: 'block' }}
-                onMouseDown={(e) => {
-                  e.preventDefault();
-                  draggingRef.current = true;
-                  updateFromClientPos(e.clientX, e.clientY, -1);
-                }}
-              >
-                <defs>
-                  <linearGradient id="seqEqFill" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor={strokeColor} stopOpacity="0.26" />
-                    <stop offset="100%" stopColor={strokeColor} stopOpacity="0.02" />
-                  </linearGradient>
-                </defs>
-                <line
-                  x1={PAD_X}
-                  y1={H / 2}
-                  x2={W - PAD_X}
-                  y2={H / 2}
-                  stroke={strokeColor}
-                  strokeOpacity="0.14"
-                  strokeWidth="1"
-                  strokeDasharray="2 3"
-                />
-                {EQ_LABELS.map((lbl, i) => (
-                  <line
-                    key={lbl}
-                    x1={bandX(i)}
-                    y1={PAD_Y - 2}
-                    x2={bandX(i)}
-                    y2={H - PAD_Y + 4}
-                    stroke={strokeColor}
-                    strokeOpacity="0.1"
-                    strokeWidth="1"
-                  />
-                ))}
-                <path d={areaD} fill="url(#seqEqFill)" />
-                <path
-                  d={lineD}
-                  fill="none"
-                  stroke={strokeColor}
-                  strokeWidth="1.8"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  opacity="0.82"
-                />
-                {pts.map((p, i) => (
-                  <circle
-                    key={i}
-                    cx={p[0]}
-                    cy={p[1]}
-                    r="3.8"
-                    fill="#edeef2"
-                    stroke={strokeColor}
-                    strokeWidth="1.7"
-                  />
-                ))}
-              </svg>
-              <div className="eq-freq-row">
-                {EQ_LABELS.map((lbl) => (
-                  <span key={lbl}>{lbl}</span>
-                ))}
-              </div>
-              <div className="eq-range-row">
-                <span>Baja</span>
-                <span>Media</span>
-                <span>Alta</span>
-              </div>
-            </div>
-
-            {!bhInstalled && (
-              <div className="eq-hint">
-                Instala BlackHole 2ch (requiere tu contraseña en Kitty) para aplicar este EQ a todo el audio de macOS.
-              </div>
-            )}
-            {bhInstalled && eqData.mic_denied && (
-              <div className="eq-hint">
-                Permite acceso al Micrófono para SequoiaEQ en Ajustes → Privacidad → Micrófono.
-              </div>
-            )}
-          </div>
-
-          <div className="find-row">
-            <span className="hw-label" style={{ fontSize: 10.8, opacity: 0.78 }}>
-              Encontrar
-            </span>
-            <div className="find-btns">
-              {finding ? (
-                <button
-                  className="audio-mini-btn audio-mini-btn-dark"
-                  onClick={() => execAction('audio-find-buds stop')}
-                >
-                  Detener ({finding === 'left' ? 'Izq' : finding === 'right' ? 'Der' : 'Ambos'})
-                </button>
-              ) : (
-                <>
-                  <button
-                    className="audio-mini-btn"
-                    title="Emitir tono solo en auricular izquierdo"
-                    onClick={() => execAction('audio-find-buds left')}
-                  >
-                    Izq
-                  </button>
-                  <button
-                    className="audio-mini-btn"
-                    title="Emitir tono solo en auricular derecho"
-                    onClick={() => execAction('audio-find-buds right')}
-                  >
-                    Der
-                  </button>
-                  <button
-                    className="audio-mini-btn"
-                    title="Emitir tono en ambos auriculares"
-                    onClick={() => execAction('audio-find-buds both')}
-                  >
-                    Ambos
-                  </button>
-                </>
-              )}
             </div>
           </div>
         </div>
@@ -1872,7 +1998,7 @@ export const render = ({ output, error }) => {
     color: '#f4f5f8',
   };
   const popStyle = {
-    backgroundColor: 'rgba(12, 13, 18, 0.62)',
+    backgroundColor: 'rgba(10, 11, 16, 0.91)',
     color: '#f4f5f8',
   };
 
@@ -2058,8 +2184,8 @@ export const render = ({ output, error }) => {
       {/* 2. AGENDA Y DIARIO */}
       <div className="dock-item">
         <div className="popover-wrap">
-          <div className="popover-card" style={popStyle}>
-            <div className="card-header" style={{ marginBottom: 6 }}>
+          <div className="popover-card popover-card-wide-sm" style={popStyle}>
+            <div className="card-header" style={{ marginBottom: 8 }}>
               <span
                 className="title title-click"
                 onClick={() => execAction('open-notion-cal')}
@@ -2080,53 +2206,62 @@ export const render = ({ output, error }) => {
               </div>
             </div>
 
-            {(cal.events || []).length > 0 ? (
-              <div>
-                {cal.events.map((ev, idx) => (
-                  <div
-                    key={idx}
-                    className="row row-click"
-                    title={`${ev.calendar}: ${ev.title}`}
-                    onClick={() => execAction('open-notion-cal')}
-                  >
-                    <div className="ev-grid">
-                      <span className="ev-time">{ev.time_label}</span>
-                      <span className="ev-title">{ev.title}</span>
-                      <span className="ev-day">{ev.day_label}</span>
-                    </div>
+            <div className="pop-cols">
+              <div className="pop-col">
+                <div className="sub-header">
+                  <span className="sub-title">Eventos</span>
+                </div>
+                {(cal.events || []).length > 0 ? (
+                  <div>
+                    {cal.events.map((ev, idx) => (
+                      <div
+                        key={idx}
+                        className="row row-click"
+                        title={`${ev.calendar}: ${ev.title}`}
+                        onClick={() => execAction('open-notion-cal')}
+                      >
+                        <div className="ev-grid">
+                          <span className="ev-time">{ev.time_label}</span>
+                          <span className="ev-title">{ev.title}</span>
+                          <span className="ev-day">{ev.day_label}</span>
+                        </div>
+                      </div>
+                    ))}
                   </div>
-                ))}
+                ) : (
+                  <div className="muted" style={{ padding: '2px 0' }}>Sin eventos próximos</div>
+                )}
               </div>
-            ) : (
-              <div className="muted" style={{ padding: '2px 0' }}>Sin eventos próximos</div>
-            )}
 
-            <div className="hairline" />
+              <div className="pop-vsep" />
 
-            <div className="sub-header">
-              <span className="sub-title">
-                Diario
-                <span className="muted tabular" style={{ fontWeight: 400, marginLeft: 6 }}>
-                  {tasks.open_total || 0} pendientes
-                </span>
-              </span>
-              <button className="ghost" onClick={() => execAction('open-daily-note')}>
-                + Nota
-              </button>
+              <div className="pop-col">
+                <div className="sub-header">
+                  <span className="sub-title">
+                    Diario
+                    <span className="muted tabular" style={{ fontWeight: 400, marginLeft: 6 }}>
+                      {tasks.open_total || 0} pendientes
+                    </span>
+                  </span>
+                  <button className="ghost" onClick={() => execAction('open-daily-note')}>
+                    + Nota
+                  </button>
+                </div>
+
+                {(tasks.open || []).length > 0 ? (
+                  <div>
+                    {tasks.open.slice(0, 4).map((t, idx) => (
+                      <div key={idx} className="task-row">
+                        <span className="task-circle">○</span>
+                        <span className="task-text">{t.text}</span>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="muted">Sin tareas pendientes</div>
+                )}
+              </div>
             </div>
-
-            {(tasks.open || []).length > 0 ? (
-              <div>
-                {tasks.open.slice(0, 4).map((t, idx) => (
-                  <div key={idx} className="task-row">
-                    <span className="task-circle">○</span>
-                    <span className="task-text">{t.text}</span>
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <div className="muted">Sin tareas pendientes</div>
-            )}
           </div>
         </div>
         <div className="dock-trigger">
@@ -2219,8 +2354,8 @@ export const render = ({ output, error }) => {
       {/* 3.5 KANDLY */}
       <div className="dock-item">
         <div className="popover-wrap">
-          <div className="popover-card" style={popStyle}>
-            <div className="card-header" style={{ marginBottom: 6 }}>
+          <div className={`popover-card ${kandly.online ? 'popover-card-wide-sm' : 'popover-card-narrow'}`} style={popStyle}>
+            <div className="card-header" style={{ marginBottom: 8 }}>
               <div className="title-wrap">
                 <span className={`dot ${kandly.online ? 'dot-live' : ''}`} />
                 <span className="title">Kandly</span>
@@ -2240,102 +2375,109 @@ export const render = ({ output, error }) => {
             </div>
 
             {kandly.online ? (
-              <div>
-                <div className="stat-row" style={{ marginBottom: 4 }}>
-                  <div>
-                    <span className="stat-main">{kandlyFsrs.due_today || 0}</span>
-                    <span className="stat-unit"> pendientes FSRS</span>
+              <div className="pop-cols">
+                <div className="pop-col">
+                  <div className="stat-row" style={{ marginBottom: 4 }}>
+                    <div>
+                      <span className="stat-main">{kandlyFsrs.due_today || 0}</span>
+                      <span className="stat-unit"> pendientes FSRS</span>
+                    </div>
+                    <span className="muted tabular">
+                      {kandlyFsrs.streak_days || 0} d · {kandlyFsrs.pending_hypercorrections || 0} HC
+                    </span>
                   </div>
-                  <span className="muted tabular">
-                    {kandlyFsrs.streak_days || 0} d · {kandlyFsrs.pending_hypercorrections || 0} HC
-                  </span>
-                </div>
 
-                <div className="muted" style={{ fontSize: 11, marginBottom: 8 }}>
-                  {kandlyIpad.bridge_connected
-                    ? 'iPad en vivo (Apple Pencil listo)'
-                    : kandlyIpad.connected_recently
-                    ? `iPad activo (${kandlyIpad.last_client_ip || 'LAN'})`
-                    : kandly.bonjour?.active
-                    ? 'Bonjour _kandly._tcp · esperando iPad'
-                    : 'Solo local (:8765)'}
-                </div>
+                  <div className="muted" style={{ fontSize: 11, marginBottom: 8 }}>
+                    {kandlyIpad.bridge_connected
+                      ? 'iPad en vivo (Apple Pencil listo)'
+                      : kandlyIpad.connected_recently
+                      ? `iPad activo (${kandlyIpad.last_client_ip || 'LAN'})`
+                      : kandly.bonjour?.active
+                      ? 'Bonjour _kandly._tcp · esperando iPad'
+                      : 'Solo local (:8765)'}
+                  </div>
 
-                <div className="controls" style={{ marginBottom: 2 }}>
-                  <div className="btn-group">
-                    <button
-                      className="pill-primary pill-compact"
-                      title="Abrir Kandly en el navegador (http://127.0.0.1:8765)"
-                      onClick={() => execAction('kandly-open-web')}
-                    >
-                      Abrir Web
-                    </button>
+                  <div className="controls" style={{ marginBottom: 2 }}>
+                    <div className="btn-group">
+                      <button
+                        className="pill-primary pill-compact"
+                        title="Abrir Kandly en el navegador (http://127.0.0.1:8765)"
+                        onClick={() => execAction('kandly-open-web')}
+                      >
+                        Abrir Web
+                      </button>
+                      <button
+                        className="ghost"
+                        title="Mostrar código QR para conectar tu iPad"
+                        onClick={() => execAction('kandly-show-qr')}
+                      >
+                        QR iPad
+                      </button>
+                      <button
+                        className="ghost"
+                        title="Recortar ecuación offline (Alt+M)"
+                        onClick={() => execAction('kandly-snip')}
+                      >
+                        Snip
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="hairline" />
+
+                  <div className="geom-actions" style={{ marginTop: 0, justifyContent: 'space-between', marginLeft: 0 }}>
+                    <span className="muted" style={{ fontSize: 11 }}>
+                      {kandlyLoaded.length > 0
+                        ? `En RAM: ${kandlyLoaded.join(', ')}`
+                        : 'Modelos descargados'}
+                    </span>
                     <button
                       className="ghost"
-                      title="Mostrar código QR para conectar tu iPad"
-                      onClick={() => execAction('kandly-show-qr')}
+                      onClick={() => execAction('kandly-unload-models')}
                     >
-                      QR iPad
-                    </button>
-                    <button
-                      className="ghost"
-                      title="Recortar ecuación offline (Alt+M)"
-                      onClick={() => execAction('kandly-snip')}
-                    >
-                      Snip
+                      Liberar RAM
                     </button>
                   </div>
                 </div>
 
-                <div className="hairline" />
+                <div className="pop-vsep" />
 
-                {kandlyNotebooks.length > 0 ? (
-                  <div>
-                    {kandlyNotebooks.slice(0, 4).map((nb, idx) => (
-                      <div key={idx} className="repo-row">
-                        <div className="repo-left">
-                          <span className="dot" />
-                          <span className="repo-name">{nb.title}</span>
-                        </div>
-                        <div className="hdr-actions">
-                          {nb.paths?.markdown && (
-                            <button
-                              className="ghost"
-                              onClick={() => execAction(`kandly-open-md ${sq(nb.paths.markdown)}`)}
-                            >
-                              MD
-                            </button>
-                          )}
-                          {nb.paths?.pdf && (
-                            <button
-                              className="ghost"
-                              onClick={() => execAction(`kandly-open-pdf ${sq(nb.paths.pdf)}`)}
-                            >
-                              PDF
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    ))}
+                <div className="pop-col">
+                  <div className="sub-header">
+                    <span className="sub-title">Cuadernos</span>
                   </div>
-                ) : (
-                  <div className="muted">Sin cuadernos materializados aún</div>
-                )}
-
-                <div className="hairline" />
-
-                <div className="geom-actions">
-                  <span className="muted" style={{ fontSize: 11 }}>
-                    {kandlyLoaded.length > 0
-                      ? `En RAM: ${kandlyLoaded.join(', ')}`
-                      : 'Modelos descargados'}
-                  </span>
-                  <button
-                    className="ghost"
-                    onClick={() => execAction('kandly-unload-models')}
-                  >
-                    Liberar RAM
-                  </button>
+                  {kandlyNotebooks.length > 0 ? (
+                    <div>
+                      {kandlyNotebooks.slice(0, 4).map((nb, idx) => (
+                        <div key={idx} className="repo-row">
+                          <div className="repo-left">
+                            <span className="dot" />
+                            <span className="repo-name">{nb.title}</span>
+                          </div>
+                          <div className="hdr-actions">
+                            {nb.paths?.markdown && (
+                              <button
+                                className="ghost"
+                                onClick={() => execAction(`kandly-open-md ${sq(nb.paths.markdown)}`)}
+                              >
+                                MD
+                              </button>
+                            )}
+                            {nb.paths?.pdf && (
+                              <button
+                                className="ghost"
+                                onClick={() => execAction(`kandly-open-pdf ${sq(nb.paths.pdf)}`)}
+                              >
+                                PDF
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="muted">Sin cuadernos materializados aún</div>
+                  )}
                 </div>
               </div>
             ) : (
@@ -2389,8 +2531,8 @@ export const render = ({ output, error }) => {
       {/* 4. GITHUB & REPOS */}
       <div className="dock-item">
         <div className="popover-wrap">
-          <div className="popover-card" style={popStyle}>
-            <div className="card-header" style={{ marginBottom: 6 }}>
+          <div className="popover-card popover-card-wide" style={popStyle}>
+            <div className="card-header" style={{ marginBottom: 8 }}>
               <div className="title-wrap">
                 <span className="title">GitHub</span>
                 <span className="subtitle">@{gh.user || 'AngelGab3'}</span>
@@ -2404,62 +2546,69 @@ export const render = ({ output, error }) => {
               </button>
             </div>
 
-            <div className="stat-row" style={{ marginBottom: 0 }}>
-              <div>
-                <span className="stat-main">{gh.total}</span>
-                <span className="stat-unit"> contribuciones</span>
-              </div>
-              <span className="muted tabular">{gh.streak} d racha</span>
-            </div>
-
-            {weeks.length > 0 && (
-              <div className="heatmap-wrap">
-                <svg width={svgW} height={svgH} viewBox={`0 0 ${svgW} ${svgH}`}>
-                  {weeks.map((week, wi) =>
-                    week.map((count, di) => (
-                      <rect
-                        key={`${wi}-${di}`}
-                        x={wi * (cell + gap)}
-                        y={di * (cell + gap)}
-                        width={cell}
-                        height={cell}
-                        rx={3.5}
-                        ry={3.5}
-                        fill={heatColor(count)}
-                      />
-                    ))
-                  )}
-                </svg>
-              </div>
-            )}
-
-            <div className="hairline" style={{ marginTop: 4, marginBottom: 4 }} />
-
-            <div>
-              {repos.slice(0, 6).map((r, idx) => {
-                const hasChanges = r.dirty > 0 || r.ahead > 0;
-                const statusText = r.dirty > 0
-                  ? `${r.dirty} mod${r.ahead > 0 ? ` ↑${r.ahead}` : ''}`
-                  : r.ahead > 0
-                  ? `↑${r.ahead}`
-                  : r.last_rel || 'ok';
-                return (
-                  <div
-                    key={idx}
-                    className="repo-row"
-                    title={`${r.name} (${r.branch}) — abrir LazyGit`}
-                    onClick={() => execAction(`open-repo ${sq(r.path)}`)}
-                  >
-                    <div className="repo-left">
-                      <span className={`dot ${hasChanges ? 'dot-warn' : ''}`} />
-                      <span className="repo-name">{r.name}</span>
-                    </div>
-                    <span className={`repo-status ${hasChanges ? 'repo-status-active' : ''}`}>
-                      {statusText}
-                    </span>
+            <div className="pop-cols">
+              <div className="pop-col">
+                <div className="stat-row" style={{ marginBottom: 0 }}>
+                  <div>
+                    <span className="stat-main">{gh.total}</span>
+                    <span className="stat-unit"> contribuciones</span>
                   </div>
-                );
-              })}
+                  <span className="muted tabular">{gh.streak} d racha</span>
+                </div>
+
+                {weeks.length > 0 && (
+                  <div className="heatmap-wrap" style={{ marginBottom: 0 }}>
+                    <svg
+                      viewBox={`0 0 ${svgW} ${svgH}`}
+                      style={{ width: '100%', height: 'auto', maxWidth: svgW }}
+                    >
+                      {weeks.map((week, wi) =>
+                        week.map((count, di) => (
+                          <rect
+                            key={`${wi}-${di}`}
+                            x={wi * (cell + gap)}
+                            y={di * (cell + gap)}
+                            width={cell}
+                            height={cell}
+                            rx={3.5}
+                            ry={3.5}
+                            fill={heatColor(count)}
+                          />
+                        ))
+                      )}
+                    </svg>
+                  </div>
+                )}
+              </div>
+
+              <div className="pop-vsep" />
+
+              <div className="pop-col">
+                {repos.slice(0, 6).map((r, idx) => {
+                  const hasChanges = r.dirty > 0 || r.ahead > 0;
+                  const statusText = r.dirty > 0
+                    ? `${r.dirty} mod${r.ahead > 0 ? ` ↑${r.ahead}` : ''}`
+                    : r.ahead > 0
+                    ? `↑${r.ahead}`
+                    : r.last_rel || 'ok';
+                  return (
+                    <div
+                      key={idx}
+                      className="repo-row"
+                      title={`${r.name} (${r.branch}) — abrir LazyGit`}
+                      onClick={() => execAction(`open-repo ${sq(r.path)}`)}
+                    >
+                      <div className="repo-left">
+                        <span className={`dot ${hasChanges ? 'dot-warn' : ''}`} />
+                        <span className="repo-name">{r.name}</span>
+                      </div>
+                      <span className={`repo-status ${hasChanges ? 'repo-status-active' : ''}`}>
+                        {statusText}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
           </div>
         </div>
@@ -2474,9 +2623,9 @@ export const render = ({ output, error }) => {
 
       {/* 6. DISPOSITIVOS Y SISTEMA */}
       <div className="dock-item">
-        <div className="popover-wrap">
-          <div className="popover-card" style={popStyle}>
-            <div className="card-header" style={{ marginBottom: 6 }}>
+        <div className="popover-wrap popover-wrap-right">
+          <div className="popover-card popover-card-wide" style={popStyle}>
+            <div className="card-header" style={{ marginBottom: 8 }}>
               <span className="title">Dispositivos y Sistema</span>
               <button
                 className="ghost ghost-icon"
@@ -2487,86 +2636,94 @@ export const render = ({ output, error }) => {
               </button>
             </div>
 
-            <div
-              className={`row ${net.ip ? 'row-click' : ''}`}
-              title={net.ip ? 'Clic para copiar IP' : 'Sin conexión'}
-              onClick={() => {
-                if (net.ip) execAction(`copy-text ${sq(net.ip)}`);
-              }}
-            >
-              <div className="hw-left">
-                <span className={`dot ${net.ip ? 'dot-live' : ''}`} />
-                <span className="hw-label">{net.iface || 'Red'}</span>
-                <span className={`hw-val ${net.ip ? 'mono' : 'hw-val-muted'}`} style={{ fontSize: 11 }}>
-                  {net.ip || 'Sin red'}
-                </span>
-              </div>
-              {net.ip && <span className="copy-hint">Copiar</span>}
-            </div>
-
-            <div className="row" style={hasSpeedtestResult ? { borderBottom: 'none', paddingBottom: 3 } : undefined}>
-              <div className="hw-left">
-                <span className={`dot ${speedtestRunning ? 'dot-warn' : net.ip ? 'dot-live' : ''}`} />
-                <span className="hw-label">Veloc.</span>
-                <span className={`hw-val ${net.ip ? 'mono' : 'hw-val-muted'}`} style={{ fontSize: 10.5 }}>
-                  {speedtestRunning
-                    ? 'Midiendo…'
-                    : net.ip
-                    ? `↓ ${netSpeed.rx_text || '0 B/s'} · ↑ ${netSpeed.tx_text || '0 B/s'}`
-                    : 'Sin red'}
-                </span>
-              </div>
-              {net.ip && !speedtestRunning && (
-                <button
-                  className="net-test-btn"
-                  title="Medir velocidad real (networkQuality)"
-                  onClick={() => execAction('net-speedtest')}
+            <div className="pop-cols pop-cols-sys">
+              <div className="pop-col">
+                <div
+                  className={`row ${net.ip ? 'row-click' : ''}`}
+                  title={net.ip ? 'Clic para copiar IP' : 'Sin conexión'}
+                  onClick={() => {
+                    if (net.ip) execAction(`copy-text ${sq(net.ip)}`);
+                  }}
                 >
-                  Test
-                </button>
-              )}
+                  <div className="hw-left">
+                    <span className={`dot ${net.ip ? 'dot-live' : ''}`} />
+                    <span className="hw-label">{net.iface || 'Red'}</span>
+                    <span className={`hw-val ${net.ip ? 'mono' : 'hw-val-muted'}`} style={{ fontSize: 11 }}>
+                      {net.ip || 'Sin red'}
+                    </span>
+                  </div>
+                  {net.ip && <span className="copy-hint">Copiar</span>}
+                </div>
+
+                <div className="row" style={hasSpeedtestResult ? { borderBottom: 'none', paddingBottom: 3 } : undefined}>
+                  <div className="hw-left">
+                    <span className={`dot ${speedtestRunning ? 'dot-warn' : net.ip ? 'dot-live' : ''}`} />
+                    <span className="hw-label">Veloc.</span>
+                    <span className={`hw-val ${net.ip ? 'mono' : 'hw-val-muted'}`} style={{ fontSize: 10.5 }}>
+                      {speedtestRunning
+                        ? 'Midiendo…'
+                        : net.ip
+                        ? `↓ ${netSpeed.rx_text || '0 B/s'} · ↑ ${netSpeed.tx_text || '0 B/s'}`
+                        : 'Sin red'}
+                    </span>
+                  </div>
+                  {net.ip && !speedtestRunning && (
+                    <button
+                      className="net-test-btn"
+                      title="Medir velocidad real (networkQuality)"
+                      onClick={() => execAction('net-speedtest')}
+                    >
+                      Test
+                    </button>
+                  )}
+                </div>
+                {hasSpeedtestResult && (
+                  <div className="speed-sub mono">
+                    Test {speedtest.updated_at}: ↓ {speedtest.dl_mbps} · ↑ {speedtest.ul_mbps} Mbps · {speedtest.rtt_ms} ms
+                  </div>
+                )}
+
+                <div className="row">
+                  <div className="hw-left">
+                    <span className={`dot ${midiConnected ? 'dot-live' : ''}`} />
+                    <span className="hw-label">MIDI</span>
+                    <span className={`hw-val ${midiConnected ? '' : 'hw-val-muted'}`}>
+                      {midiConnected ? hw.midi.join(', ') : 'Sin teclado'}
+                    </span>
+                  </div>
+                  {midiConnected && (
+                    <button
+                      className="pill-primary pill-compact"
+                      onClick={() => execAction('open-piano')}
+                    >
+                      Piano
+                    </button>
+                  )}
+                </div>
+
+                <div className="row">
+                  <div className="hw-left">
+                    <span className={`dot ${serialConnected ? 'dot-live' : ''}`} />
+                    <span className="hw-label">Serial</span>
+                    <span className={`hw-val ${serialConnected ? 'mono' : 'hw-val-muted'}`}>
+                      {serialConnected ? hw.serial.join(', ') : 'Sin ESP32 / Arduino'}
+                    </span>
+                  </div>
+                </div>
+
+                {(compute.active_tools || []).length > 0 && (
+                  <div className="tools-line">
+                    Activo: {compute.active_tools.join(' · ')}
+                  </div>
+                )}
+              </div>
+
+              <div className="pop-vsep" />
+
+              <div className="pop-col">
+                <CaffeineMonitor compute={compute} disk={disk} theme={theme} />
+              </div>
             </div>
-            {hasSpeedtestResult && (
-              <div className="speed-sub mono">
-                Test {speedtest.updated_at}: ↓ {speedtest.dl_mbps} · ↑ {speedtest.ul_mbps} Mbps · {speedtest.rtt_ms} ms
-              </div>
-            )}
-
-            <div className="row">
-              <div className="hw-left">
-                <span className={`dot ${midiConnected ? 'dot-live' : ''}`} />
-                <span className="hw-label">MIDI</span>
-                <span className={`hw-val ${midiConnected ? '' : 'hw-val-muted'}`}>
-                  {midiConnected ? hw.midi.join(', ') : 'Sin teclado'}
-                </span>
-              </div>
-              {midiConnected && (
-                <button
-                  className="pill-primary pill-compact"
-                  onClick={() => execAction('open-piano')}
-                >
-                  Piano
-                </button>
-              )}
-            </div>
-
-            <div className="row">
-              <div className="hw-left">
-                <span className={`dot ${serialConnected ? 'dot-live' : ''}`} />
-                <span className="hw-label">Serial</span>
-                <span className={`hw-val ${serialConnected ? 'mono' : 'hw-val-muted'}`}>
-                  {serialConnected ? hw.serial.join(', ') : 'Sin ESP32 / Arduino'}
-                </span>
-              </div>
-            </div>
-
-            <CaffeineMonitor compute={compute} disk={disk} theme={theme} />
-
-            {(compute.active_tools || []).length > 0 && (
-              <div className="tools-line">
-                Activo: {compute.active_tools.join(' · ')}
-              </div>
-            )}
           </div>
         </div>
         <div className="dock-trigger">
