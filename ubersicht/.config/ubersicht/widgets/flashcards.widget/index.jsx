@@ -18,7 +18,7 @@ export const className = css`
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", system-ui, sans-serif;
   font-size: 12px;
   line-height: 1.35;
-  color: #282930;
+  color: #f4f5f8;
   z-index: 2;
   user-select: none;
   -webkit-font-smoothing: antialiased;
@@ -31,15 +31,39 @@ export const className = css`
   .card {
     border-radius: 16px;
     padding: 14px 15px;
-    backdrop-filter: blur(28px) saturate(145%);
-    -webkit-backdrop-filter: blur(28px) saturate(145%);
-    border: 1px solid rgba(40, 41, 48, 0.11);
-    box-shadow: 0 12px 32px rgba(37, 38, 45, 0.1), inset 0 1px 0 rgba(255, 255, 255, 0.78);
-    transition: border-color 180ms ease;
+    background-color: transparent;
+    background-image: none;
+    border: 1px solid transparent;
+    box-shadow: none;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    opacity: 0.80;
+    transition:
+      background-color 240ms ease,
+      border-color 240ms ease,
+      box-shadow 260ms ease,
+      backdrop-filter 240ms ease,
+      -webkit-backdrop-filter 240ms ease,
+      opacity 220ms ease;
   }
 
   .card:hover {
-    border-color: rgba(40, 41, 48, 0.18);
+    opacity: 1;
+    background-color: rgba(14, 15, 20, 0.52);
+    backdrop-filter: blur(38px) saturate(190%) brightness(1.06);
+    -webkit-backdrop-filter: blur(38px) saturate(190%) brightness(1.06);
+    border-color: rgba(255, 255, 255, 0.22);
+    box-shadow:
+      0 20px 50px rgba(0, 0, 0, 0.55),
+      inset 0 1px 0 rgba(255, 255, 255, 0.34),
+      inset 0 -1px 0 rgba(255, 255, 255, 0.10),
+      inset 0 0 22px rgba(255, 255, 255, 0.06);
+    background-image: linear-gradient(
+      135deg,
+      rgba(255, 255, 255, 0.14) 0%,
+      rgba(255, 255, 255, 0.02) 48%,
+      rgba(255, 255, 255, 0.07) 100%
+    );
   }
 
   .header {
@@ -68,15 +92,15 @@ export const className = css`
     height: 6px;
     border-radius: 999px;
     flex-shrink: 0;
-    background: rgba(40, 41, 48, 0.22);
+    background: rgba(255, 255, 255, 0.22);
   }
 
   .dot-live {
-    background: #2e7d5b;
+    background: #34d399;
   }
 
   .dot-warn {
-    background: #b07219;
+    background: #fbbf24;
   }
 
   .hdr-right {
@@ -117,7 +141,7 @@ export const className = css`
   }
 
   .ghost-icon:hover {
-    background: rgba(40, 41, 48, 0.09);
+    background: rgba(255, 255, 255, 0.09);
     opacity: 1;
   }
 
@@ -143,7 +167,7 @@ export const className = css`
     width: 100%;
     height: 4px;
     border-radius: 999px;
-    background: rgba(40, 41, 48, 0.1);
+    background: rgba(255, 255, 255, 0.1);
     overflow: hidden;
     margin-bottom: 8px;
   }
@@ -151,7 +175,7 @@ export const className = css`
   .bar-fill {
     height: 100%;
     border-radius: 999px;
-    background: #282930;
+    background: #f4f5f8;
     transition: width 260ms ease;
   }
 
@@ -178,7 +202,7 @@ export const className = css`
     padding: 6px 6px;
     margin: 0 -6px;
     border-radius: 9px;
-    border-bottom: 1px solid rgba(40, 41, 48, 0.06);
+    border-bottom: 1px solid rgba(255, 255, 255, 0.06);
     cursor: pointer;
     transition: background 130ms ease;
   }
@@ -188,7 +212,7 @@ export const className = css`
   }
 
   .row:hover {
-    background: rgba(40, 41, 48, 0.06);
+    background: rgba(255, 255, 255, 0.06);
   }
 
   .row-static {
@@ -259,8 +283,8 @@ export const className = css`
   }
 
   .pill-primary {
-    background: #282930;
-    color: #edeef2;
+    background: #f4f5f8;
+    color: #0b0c10;
     border: none;
     border-radius: 999px;
     font-family: inherit;
@@ -281,7 +305,7 @@ export const className = css`
   }
 
   .ghost-btn {
-    background: rgba(40, 41, 48, 0.06);
+    background: rgba(255, 255, 255, 0.06);
     border: none;
     border-radius: 999px;
     color: inherit;
@@ -295,7 +319,7 @@ export const className = css`
   }
 
   .ghost-btn:hover {
-    background: rgba(40, 41, 48, 0.12);
+    background: rgba(255, 255, 255, 0.12);
   }
 `;
 
@@ -318,7 +342,7 @@ const RATING_LABEL = {
 export const render = ({ output, error }) => {
   if (error) {
     return (
-      <div className="card" style={{ background: 'rgba(237,238,242,0.72)' }}>
+      <div className="card">
         <div className="title">Flashcards</div>
         <div className="muted" style={{ marginTop: 4 }}>{String(error).slice(0, 80)}</div>
       </div>
@@ -330,7 +354,7 @@ export const render = ({ output, error }) => {
     data = JSON.parse(output || '{}');
   } catch (e) {
     return (
-      <div className="card" style={{ background: 'rgba(237,238,242,0.72)' }}>
+      <div className="card">
         <div className="title">Flashcards</div>
         <div className="muted" style={{ marginTop: 4 }}>Cargando…</div>
       </div>
@@ -339,8 +363,7 @@ export const render = ({ output, error }) => {
 
   const theme = data.theme || {};
   const cardStyle = {
-    background: hexToRgba(theme.background || '#edeef2', 0.72),
-    color: theme.foreground || '#282930',
+    color: '#f4f5f8',
   };
 
   const online = Boolean(data.online);

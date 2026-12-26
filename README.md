@@ -57,6 +57,7 @@ Configuración modular de macOS orientada al uso intensivo del teclado y gestion
   * **Sistema:** IP local (clic para copiar), velocidad de internet en vivo + speedtest (`networkQuality`), dispositivos USB-MIDI (CoreMIDI + botón **Piano**), puertos Serial (ESP32/Arduino), gráficas SVG en vivo de CPU/RAM, barra de espacio en disco y herramientas activas.
 * **`quick-folders.widget`** — panel en la esquina superior derecha con las 5 carpetas más usadas combinando `zoxide` y carpetas recientes de `~/Documents` y `~/Notes` (clic para abrir en Finder, botón `>_` al hover para abrir en Kitty).
 * **`youtube-orb.widget`** — esfera *Liquid Glass* de 150 px en la esquina superior izquierda sincronizada con Pywal16; reproduce audio de YouTube sin video ni anuncios (`yt-dlp` + `ffmpeg` + `mpv` vía daemon local `yt_daemon.py` en `127.0.0.1:8767`) y se deforma orgánicamente a 60 fps al ritmo del espectro FFT en tiempo real, con tarjeta hover para búsqueda (top 3 resultados) y controles.
+* **`math-clock.widget`** — wallpaper minimalista centrado en negro y blanco (`z-index: 0`) con reloj analógico matemático en `STIXGeneral`, marca de agua de átomo de Bohr, 12 expresiones matemáticas reales (fracciones, integrales, sumatorias, productorias, determinantes y binomiales) y agujas finas en vivo.
 
 ### Modo Lectura Nativo (Blanco y Negro)
 * `~/Scripts/toggle_reading_mode.sh` activa o desactiva el filtro de escala de grises a nivel de sistema mediante `MediaAccessibility`, `UniversalAccess` y `CoreGraphics`.
@@ -147,6 +148,7 @@ open -a AeroSpace
 | :--- | :--- |
 | `Alt + Enter` | Abrir nueva ventana de Kitty |
 | `Alt + E` | Abrir Finder en `~` |
+| `Alt + A` | Abrir el panel interactivo de comandos y atajos (`comandos.py`) en Kitty flotante |
 | `Alt + W` | Rotar wallpaper y recargar colores Pywal16 en todo el sistema |
 | `Alt + D` | Activar / desactivar Modo Lectura (escala de grises) |
 | `Alt + G` | Abrir Kitty con Antigravity CLI (`agy`) |
@@ -190,6 +192,7 @@ open -a AeroSpace
 | `ask "<pregunta>"` | Consulta rápida no interactiva (`agy -p`) |
 | `gdiff` | Revisa el `git diff` actual (o staged) en español con `agy` |
 | `piano` | Lanza `piano-studio` vía `uv` |
+| `comandos` / `atajos` / `ayuda` | Abre el programa interactivo de comandos y atajos diarios (`~/Scripts/comandos.py`) |
 | `desktop-hide` / `desktop-show` | Oculta o muestra los iconos del escritorio en Finder |
 
 ---

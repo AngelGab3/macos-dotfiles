@@ -595,6 +595,40 @@ def get_compute() -> dict[str, Any]:
 
     mem_pct = min(100, int(round((mem_used_gb / mem_total_gb) * 100))) if mem_total_gb else 0
 
+    swap_total_mb = 0.0
+    swap_used_mb = 0.0
+    try:
+        sw = subprocess.check_output(["sysctl", "-n", "vm.swapusage"], text=True, timeout=2)
+        m_tot = re.search(r"total\s*=\s*([0-9.]+)([MG])", sw)
+        m_used = re.search(r"used\s*=\s*([0-9.]+)([MG])", sw)
+        if m_tot:
+            val = float(m_tot.group(1))
+            swap_total_mb = val * 1024.0 if m_tot.group(2) == "G" else val
+        if m_used:
+            val = float(m_used.group(1))
+            swap_used_mb = val * 1024.0 if m_used.group(2) == "G" else val
+    except Exception:
+        pass
+    swap_pct = min(100, int(round((swap_used_mb / swap_total_mb) * 100))) if swap_total_mb > 0 else 0
+
+    uptime_str = "--"
+    try:
+        bt = subprocess.check_output(["sysctl", "-n", "kern.boottime"], text=True, timeout=2)
+        m_sec = re.search(r"sec\s*=\s*(\d+)", bt)
+        if m_sec:
+            elapsed = max(0, int(time.time()) - int(m_sec.group(1)))
+            days, rem = divmod(elapsed, 86400)
+            hours, rem = divmod(rem, 3600)
+            mins = rem // 60
+            if days > 0:
+                uptime_str = f"{days}d {hours}h"
+            elif hours > 0:
+                uptime_str = f"{hours}h {mins}m"
+            else:
+                uptime_str = f"{mins}m"
+    except Exception:
+        pass
+
     targets = [
         ("pdflatex", "LaTeX"),
         ("xelatex", "XeLaTeX"),
@@ -639,6 +673,10 @@ def get_compute() -> dict[str, Any]:
         "mem_used_gb": round(mem_used_gb, 1),
         "mem_total_gb": round(mem_total_gb, 0),
         "mem_pct": mem_pct,
+        "swap_used_mb": round(swap_used_mb, 0),
+        "swap_total_mb": round(swap_total_mb, 0),
+        "swap_pct": swap_pct,
+        "uptime": uptime_str,
         "cpu_history": cpu_history,
         "mem_history": mem_history,
         "active_tools": active_tools[:5],

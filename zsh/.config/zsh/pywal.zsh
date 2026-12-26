@@ -34,6 +34,9 @@ alias desktop-hide="defaults write com.apple.finder CreateDesktop -bool false &&
 alias desktop-show="defaults write com.apple.finder CreateDesktop -bool true && killall Finder"
 alias lg="lazygit"
 alias piano="uv run --project $HOME/Documents/piano-studio piano-studio"
+alias comandos="$HOME/Scripts/comandos.py"
+alias atajos="$HOME/Scripts/comandos.py"
+alias ayuda="$HOME/Scripts/comandos.py"
 alias ag="agy"
 alias ai="agy"
 

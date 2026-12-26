@@ -100,22 +100,22 @@ case "$CMD" in
         open -a "Notion Calendar" >/dev/null 2>&1 || open -a "Calendar"
         ;;
     open-agy|open-gemini)
-        open -na /Applications/kitty.app --args /bin/zsh -ilc "agy"
+        "$HOME/Scripts/kitty_win.sh" /bin/zsh -ilc "agy"
         ;;
     open-piano)
-        open -na /Applications/kitty.app --args /bin/zsh -ilc "cd '$HOME/Documents/piano-studio' && uv run piano-studio"
+        "$HOME/Scripts/kitty_win.sh" /bin/zsh -ilc "cd '$HOME/Documents/piano-studio' && uv run piano-studio"
         ;;
     open-repo)
         REPO_PATH="${1:-}"
         if [ -n "$REPO_PATH" ] && [ -d "$REPO_PATH" ]; then
-            open -na /Applications/kitty.app --args --directory "$REPO_PATH" /bin/zsh -ilc "lazygit"
+            "$HOME/Scripts/kitty_win.sh" --directory "$REPO_PATH" /bin/zsh -ilc "lazygit"
         fi
         ;;
     open-geometry-nvim)
         GEOM="$HOME/Documents/Geometry_and_Physics "
         [ -d "$GEOM" ] || GEOM="$HOME/Documents/Geometry_and_Physics"
         if [ -d "$GEOM" ]; then
-            open -na /Applications/kitty.app --args --directory "$GEOM" /bin/zsh -ilc "nvim ROADMAP_MAESTRO.md"
+            "$HOME/Scripts/kitty_win.sh" --directory "$GEOM" /bin/zsh -ilc "nvim ROADMAP_MAESTRO.md"
         fi
         ;;
     open-daily-note)
@@ -134,7 +134,7 @@ case "$CMD" in
 - 
 EOF
         fi
-        open -na /Applications/kitty.app --args /bin/zsh -ilc "nvim '$FILE'"
+        "$HOME/Scripts/kitty_win.sh" /bin/zsh -ilc "nvim '$FILE'"
         ;;
     copy-text)
         TEXT="${1:-}"
@@ -152,7 +152,7 @@ EOF
     open-folder-kitty)
         DIR_PATH="${1:-}"
         if [ -n "$DIR_PATH" ] && [ -d "$DIR_PATH" ]; then
-            open -na /Applications/kitty.app --args --directory "$DIR_PATH"
+            "$HOME/Scripts/kitty_win.sh" --directory "$DIR_PATH"
         fi
         ;;
     force-refresh)
@@ -189,7 +189,7 @@ EOF
     kandly-open-md)
         MD_PATH="${1:-}"
         if [ -n "$MD_PATH" ] && [ -f "$MD_PATH" ]; then
-            open -na /Applications/kitty.app --args /bin/zsh -ilc "nvim '${MD_PATH//\'/\'\\\'\'}'"
+            "$HOME/Scripts/kitty_win.sh" /bin/zsh -ilc "nvim '${MD_PATH//\'/\'\\\'\'}'"
         fi
         ;;
     kandly-unload-models)
@@ -226,7 +226,7 @@ EOF
         if ensure_kandly_server; then
             open "http://127.0.0.1:8765/api/desktop/qr"
         else
-            open -na /Applications/kitty.app --args /bin/zsh -ilc "'$HOME/Documents/My_notes/Conectar_Kandly_Mac.command'"
+            "$HOME/Scripts/kitty_win.sh" /bin/zsh -ilc "'$HOME/Documents/My_notes/Conectar_Kandly_Mac.command'"
         fi
         ;;
     kandly-open-session)
@@ -621,7 +621,7 @@ PY
         refresh_ubersicht
         ;;
     audio-install-blackhole)
-        open -na /Applications/kitty.app --args /bin/zsh -ilc 'brew install --cask blackhole-2ch && sudo killall coreaudiod; echo ""; echo "BlackHole 2ch listo! Presiona Enter para cerrar."; read'
+        "$HOME/Scripts/kitty_win.sh" /bin/zsh -ilc 'brew install --cask blackhole-2ch && sudo killall coreaudiod; echo ""; echo "BlackHole 2ch listo! Presiona Enter para cerrar."; read'
         ;;
     audio-find-buds)
         MODE="${1:-both}"

@@ -92,7 +92,7 @@ export const className = css`
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", system-ui, sans-serif;
   font-size: 12px;
   line-height: 1.35;
-  color: #282930;
+  color: #f4f5f8;
   z-index: 6;
   user-select: none;
   pointer-events: none;
@@ -117,8 +117,8 @@ export const className = css`
     left: 0;
     width: ${STAGE}px;
     height: ${STAGE}px;
-    backdrop-filter: blur(28px) saturate(155%);
-    -webkit-backdrop-filter: blur(28px) saturate(155%);
+    backdrop-filter: blur(36px) saturate(195%) brightness(1.08);
+    -webkit-backdrop-filter: blur(36px) saturate(195%) brightness(1.08);
     pointer-events: none;
     will-change: clip-path;
   }
@@ -131,7 +131,7 @@ export const className = css`
     height: ${STAGE}px;
     overflow: visible;
     pointer-events: none;
-    filter: drop-shadow(0 12px 28px rgba(37, 38, 45, 0.14));
+    filter: drop-shadow(0 12px 28px rgba(0, 0, 0, 0.14));
   }
 
   .orb-hit {
@@ -172,7 +172,7 @@ export const className = css`
   .orb-hit:hover .orb-center-hidden {
     opacity: 0.92;
     transform: scale(1);
-    background: rgba(255, 255, 255, 0.34);
+    background: rgba(255, 255, 255, 0.16);
   }
 
   .orb-center-visible {
@@ -220,10 +220,20 @@ export const className = css`
     width: 296px;
     border-radius: 16px;
     padding: 13px 14px;
-    backdrop-filter: blur(28px) saturate(145%);
-    -webkit-backdrop-filter: blur(28px) saturate(145%);
-    border: 1px solid rgba(40, 41, 48, 0.12);
-    box-shadow: 0 12px 32px rgba(37, 38, 45, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.78);
+    backdrop-filter: blur(38px) saturate(190%) brightness(1.06);
+    -webkit-backdrop-filter: blur(38px) saturate(190%) brightness(1.06);
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    box-shadow:
+      0 20px 50px rgba(0, 0, 0, 0.55),
+      inset 0 1px 0 rgba(255, 255, 255, 0.34),
+      inset 0 -1px 0 rgba(255, 255, 255, 0.10),
+      inset 0 0 22px rgba(255, 255, 255, 0.06);
+    background-image: linear-gradient(
+      135deg,
+      rgba(255, 255, 255, 0.14) 0%,
+      rgba(255, 255, 255, 0.02) 48%,
+      rgba(255, 255, 255, 0.07) 100%
+    );
     pointer-events: none;
     opacity: 0;
     transform: translateX(-8px) scale(0.98);
@@ -262,7 +272,7 @@ export const className = css`
     height: 6.5px;
     border-radius: 999px;
     flex-shrink: 0;
-    background: rgba(40, 41, 48, 0.22);
+    background: rgba(255, 255, 255, 0.22);
   }
 
   .dot-live {
@@ -300,7 +310,7 @@ export const className = css`
   }
 
   .ghost-btn:hover {
-    background: rgba(40, 41, 48, 0.09);
+    background: rgba(255, 255, 255, 0.09);
     opacity: 1;
   }
 
@@ -312,8 +322,8 @@ export const className = css`
     gap: 8px;
     padding: 7px 10px;
     border-radius: 10px;
-    border: 1px solid rgba(40, 41, 48, 0.1);
-    background: rgba(255, 255, 255, 0.42);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    background: rgba(255, 255, 255, 0.08);
     color: inherit;
     font-family: inherit;
     font-size: 11.5px;
@@ -323,8 +333,8 @@ export const className = css`
   }
 
   .search-bar:hover {
-    background: rgba(255, 255, 255, 0.62);
-    border-color: rgba(40, 41, 48, 0.18);
+    background: rgba(255, 255, 255, 0.14);
+    border-color: rgba(255, 255, 255, 0.18);
   }
 
   .search-left {
@@ -341,7 +351,7 @@ export const className = css`
     font-weight: 600;
     padding: 1.5px 5px;
     border-radius: 5px;
-    background: rgba(40, 41, 48, 0.07);
+    background: rgba(255, 255, 255, 0.07);
     opacity: 0.65;
     flex-shrink: 0;
   }
@@ -349,7 +359,7 @@ export const className = css`
   .now-playing {
     margin-top: 11px;
     padding-top: 10px;
-    border-top: 1px solid rgba(40, 41, 48, 0.08);
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
   }
 
   .np-title {
@@ -391,7 +401,7 @@ export const className = css`
     width: 100%;
     height: 3.5px;
     border-radius: 999px;
-    background: rgba(40, 41, 48, 0.13);
+    background: rgba(255, 255, 255, 0.13);
     overflow: hidden;
   }
 
@@ -420,7 +430,7 @@ export const className = css`
     padding: 1px 5px;
     border-radius: 999px;
     background: rgba(179, 58, 58, 0.14);
-    color: #9e2f2f;
+    color: #f87171;
   }
 
   .controls {
@@ -438,7 +448,7 @@ export const className = css`
   }
 
   .ctrl-btn {
-    background: rgba(40, 41, 48, 0.06);
+    background: rgba(255, 255, 255, 0.06);
     border: none;
     border-radius: 8px;
     color: inherit;
@@ -452,7 +462,7 @@ export const className = css`
   }
 
   .ctrl-btn:hover {
-    background: rgba(40, 41, 48, 0.13);
+    background: rgba(255, 255, 255, 0.13);
   }
 
   .ctrl-btn:active {
@@ -461,11 +471,11 @@ export const className = css`
 
   .ctrl-play {
     padding: 5px 11px;
-    background: rgba(40, 41, 48, 0.12);
+    background: rgba(255, 255, 255, 0.12);
   }
 
   .ctrl-play:hover {
-    background: rgba(40, 41, 48, 0.2);
+    background: rgba(255, 255, 255, 0.2);
   }
 
   .vol-wrap {
@@ -490,7 +500,7 @@ export const className = css`
   }
 
   .vol-btn:hover {
-    background: rgba(40, 41, 48, 0.09);
+    background: rgba(255, 255, 255, 0.09);
     opacity: 1;
   }
 
@@ -506,7 +516,7 @@ export const className = css`
     width: 100%;
     height: 3.5px;
     border-radius: 999px;
-    background: rgba(40, 41, 48, 0.14);
+    background: rgba(255, 255, 255, 0.14);
     overflow: hidden;
   }
 
@@ -520,7 +530,7 @@ export const className = css`
   .results {
     margin-top: 10px;
     padding-top: 8px;
-    border-top: 1px solid rgba(40, 41, 48, 0.08);
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
   }
 
   .res-heading {
@@ -545,11 +555,11 @@ export const className = css`
   }
 
   .res-row:hover {
-    background: rgba(40, 41, 48, 0.07);
+    background: rgba(255, 255, 255, 0.07);
   }
 
   .res-row-active {
-    background: rgba(40, 41, 48, 0.09);
+    background: rgba(255, 255, 255, 0.09);
   }
 
   .res-meta {
@@ -594,7 +604,7 @@ export const className = css`
   }
 
   .add-btn {
-    background: rgba(40, 41, 48, 0.07);
+    background: rgba(255, 255, 255, 0.07);
     border: none;
     border-radius: 6px;
     color: inherit;
@@ -614,13 +624,13 @@ export const className = css`
   }
 
   .add-btn:hover {
-    background: rgba(40, 41, 48, 0.16);
+    background: rgba(255, 255, 255, 0.16);
     opacity: 1;
   }
 
   .add-btn-done {
     background: rgba(46, 125, 91, 0.16);
-    color: #1f6446;
+    color: #6ee7b7;
     opacity: 0.95;
   }
 
@@ -630,7 +640,7 @@ export const className = css`
     gap: 4px;
     padding: 3px;
     border-radius: 9px;
-    background: rgba(40, 41, 48, 0.06);
+    background: rgba(255, 255, 255, 0.06);
     margin-bottom: 6px;
   }
 
@@ -654,8 +664,8 @@ export const className = css`
   }
 
   .tab-btn-active {
-    background: rgba(255, 255, 255, 0.74);
-    box-shadow: 0 1px 3px rgba(37, 38, 45, 0.08);
+    background: rgba(255, 255, 255, 0.18);
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
     opacity: 1;
   }
 
@@ -674,7 +684,7 @@ export const className = css`
   }
 
   .pl-mode-btn {
-    background: rgba(40, 41, 48, 0.06);
+    background: rgba(255, 255, 255, 0.06);
     border: none;
     border-radius: 6px;
     color: inherit;
@@ -688,13 +698,13 @@ export const className = css`
   }
 
   .pl-mode-btn:hover {
-    background: rgba(40, 41, 48, 0.13);
+    background: rgba(255, 255, 255, 0.13);
     opacity: 1;
   }
 
   .pl-mode-active {
-    background: #282930;
-    color: #edeef2;
+    background: #f4f5f8;
+    color: #0b0c10;
     opacity: 1;
   }
 
@@ -714,7 +724,7 @@ export const className = css`
   }
 
   .pl-list::-webkit-scrollbar-thumb {
-    background: rgba(40, 41, 48, 0.18);
+    background: rgba(255, 255, 255, 0.18);
     border-radius: 999px;
   }
 
@@ -769,7 +779,7 @@ export const className = css`
   }
 
   .pl-act-btn:hover {
-    background: rgba(40, 41, 48, 0.12);
+    background: rgba(255, 255, 255, 0.12);
     opacity: 1;
   }
 
@@ -783,7 +793,7 @@ export const className = css`
   .err-line {
     margin-top: 8px;
     font-size: 10.5px;
-    color: #9e2f2f;
+    color: #f87171;
     background: rgba(179, 58, 58, 0.09);
     padding: 5px 8px;
     border-radius: 8px;
@@ -1212,19 +1222,19 @@ const YouTubeOrbWidget = ({ output }) => {
       : 0;
 
   const orbGlassStyle = {
-    background: hexToRgba(bgHex, 0.42),
+    backgroundColor: 'rgba(18, 20, 26, 0.34)',
   };
 
   const panelStyle = {
-    background: hexToRgba(bgHex, 0.74),
-    color: fgHex,
+    backgroundColor: 'rgba(12, 13, 18, 0.58)',
+    color: '#f4f5f8',
   };
 
   const showCenterAlways = !isPlaying;
 
   return (
     <div
-      style={{ position: 'relative', width: 540, height: 360, color: fgHex }}
+      style={{ position: 'relative', width: 540, height: 360, color: '#f4f5f8' }}
       onMouseLeave={() => setHovered(false)}
     >
       <div className="stage">
@@ -1235,18 +1245,18 @@ const YouTubeOrbWidget = ({ output }) => {
         <svg className="orb-svg" viewBox={`0 0 ${STAGE} ${STAGE}`} width={STAGE} height={STAGE}>
           <defs>
             <linearGradient id="ytOrbRim" x1="0%" y1="0%" x2="100%" y2="100%">
-              <stop offset="0%" stopColor="rgba(255,255,255,0.92)" />
-              <stop offset="48%" stopColor={hexToRgba(c4Hex, 0.22)} />
-              <stop offset="100%" stopColor={hexToRgba(fgHex, 0.26)} />
+              <stop offset="0%" stopColor="rgba(255,255,255,0.68)" />
+              <stop offset="48%" stopColor="rgba(255,255,255,0.18)" />
+              <stop offset="100%" stopColor="rgba(255,255,255,0.34)" />
             </linearGradient>
             <radialGradient id="ytOrbFill" cx="32%" cy="28%" r="72%">
-              <stop offset="0%" stopColor="rgba(255,255,255,0.52)" />
-              <stop offset="55%" stopColor={hexToRgba(bgHex, 0.14)} />
-              <stop offset="100%" stopColor={hexToRgba(fgHex, 0.08)} />
+              <stop offset="0%" stopColor="rgba(255,255,255,0.22)" />
+              <stop offset="55%" stopColor="rgba(24,26,34,0.24)" />
+              <stop offset="100%" stopColor="rgba(8,9,12,0.32)" />
             </radialGradient>
             <linearGradient id="ytOrbInner" x1="15%" y1="0%" x2="85%" y2="100%">
-              <stop offset="0%" stopColor="rgba(255,255,255,0.68)" />
-              <stop offset="100%" stopColor={hexToRgba(fgHex, 0.14)} />
+              <stop offset="0%" stopColor="rgba(255,255,255,0.42)" />
+              <stop offset="100%" stopColor="rgba(255,255,255,0.08)" />
             </linearGradient>
           </defs>
 

@@ -23,7 +23,7 @@ export const className = css`
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", system-ui, sans-serif;
   font-size: 12px;
   line-height: 1.4;
-  color: #282930;
+  color: #f4f5f8;
   z-index: 10;
   user-select: none;
   -webkit-font-smoothing: antialiased;
@@ -35,16 +35,59 @@ export const className = css`
   }
 
   .dock-bar {
+    position: relative;
     display: inline-flex;
     align-items: center;
     gap: 2px;
     padding: 6px 8px;
     border-radius: 20px;
-    backdrop-filter: blur(28px) saturate(145%);
-    -webkit-backdrop-filter: blur(28px) saturate(145%);
-    border: 1px solid rgba(40, 41, 48, 0.12);
-    box-shadow: 0 12px 32px rgba(37, 38, 45, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.78);
+    background-color: transparent;
+    background-image: none;
+    border: 1px solid transparent;
+    box-shadow: none;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    transition:
+      background-color 240ms ease,
+      border-color 240ms ease,
+      box-shadow 260ms ease,
+      backdrop-filter 240ms ease,
+      -webkit-backdrop-filter 240ms ease;
     overflow: visible;
+  }
+
+  .dock-bar::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: 14%;
+    right: 14%;
+    height: 1px;
+    background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.22), transparent);
+    pointer-events: none;
+    transition: opacity 200ms ease;
+  }
+
+  .dock-bar:hover::before {
+    opacity: 0;
+  }
+
+  .dock-bar:hover {
+    background-color: rgba(14, 15, 20, 0.52);
+    backdrop-filter: blur(38px) saturate(190%) brightness(1.06);
+    -webkit-backdrop-filter: blur(38px) saturate(190%) brightness(1.06);
+    border-color: rgba(255, 255, 255, 0.22);
+    box-shadow:
+      0 20px 50px rgba(0, 0, 0, 0.55),
+      inset 0 1px 0 rgba(255, 255, 255, 0.34),
+      inset 0 -1px 0 rgba(255, 255, 255, 0.10),
+      inset 0 0 22px rgba(255, 255, 255, 0.06);
+    background-image: linear-gradient(
+      135deg,
+      rgba(255, 255, 255, 0.14) 0%,
+      rgba(255, 255, 255, 0.02) 48%,
+      rgba(255, 255, 255, 0.07) 100%
+    );
   }
 
   .dock-item {
@@ -68,7 +111,7 @@ export const className = css`
   }
 
   .dock-item:hover .dock-trigger {
-    background: rgba(40, 41, 48, 0.085);
+    background: rgba(255, 255, 255, 0.085);
   }
 
   .dock-meta {
@@ -81,7 +124,7 @@ export const className = css`
   .dock-sep {
     width: 1px;
     height: 18px;
-    background: rgba(40, 41, 48, 0.12);
+    background: rgba(255, 255, 255, 0.12);
     margin: 0 6px;
   }
 
@@ -111,7 +154,7 @@ export const className = css`
   }
 
   .dock-agy-btn:hover {
-    background: rgba(40, 41, 48, 0.09);
+    background: rgba(255, 255, 255, 0.09);
     opacity: 1;
   }
 
@@ -140,10 +183,20 @@ export const className = css`
     width: 318px;
     border-radius: 16px;
     padding: 15px 17px;
-    backdrop-filter: blur(30px) saturate(150%);
-    -webkit-backdrop-filter: blur(30px) saturate(150%);
-    border: 1px solid rgba(40, 41, 48, 0.11);
-    box-shadow: 0 18px 46px rgba(37, 38, 45, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.82);
+    backdrop-filter: blur(42px) saturate(195%) brightness(1.06);
+    -webkit-backdrop-filter: blur(42px) saturate(195%) brightness(1.06);
+    border: 1px solid rgba(255, 255, 255, 0.24);
+    box-shadow:
+      0 24px 56px rgba(0, 0, 0, 0.62),
+      inset 0 1px 0 rgba(255, 255, 255, 0.36),
+      inset 0 -1px 0 rgba(255, 255, 255, 0.10),
+      inset 0 0 24px rgba(255, 255, 255, 0.06);
+    background-image: linear-gradient(
+      135deg,
+      rgba(255, 255, 255, 0.13) 0%,
+      rgba(255, 255, 255, 0.02) 48%,
+      rgba(255, 255, 255, 0.06) 100%
+    );
   }
 
   .popover-card-narrow {
@@ -207,15 +260,15 @@ export const className = css`
     height: 6px;
     border-radius: 999px;
     flex-shrink: 0;
-    background: rgba(40, 41, 48, 0.22);
+    background: rgba(255, 255, 255, 0.22);
   }
 
   .dot-live {
-    background: #2e7d5b;
+    background: #34d399;
   }
 
   .dot-warn {
-    background: #b07219;
+    background: #fbbf24;
   }
 
   .mono {
@@ -282,11 +335,11 @@ export const className = css`
     width: 6px;
     height: 6px;
     border-radius: 999px;
-    background: rgba(40, 41, 48, 0.16);
+    background: rgba(255, 255, 255, 0.16);
   }
 
   .c-dot-filled {
-    background: #282930;
+    background: #f4f5f8;
   }
 
   .controls {
@@ -303,7 +356,7 @@ export const className = css`
     gap: 6px;
     margin-top: 10px;
     padding-top: 9px;
-    border-top: 1px solid rgba(40, 41, 48, 0.08);
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
   }
 
   .lock-left {
@@ -344,8 +397,8 @@ export const className = css`
   }
 
   .pill-primary {
-    background: #282930;
-    color: #edeef2;
+    background: #f4f5f8;
+    color: #0b0c10;
     border: none;
     border-radius: 999px;
     font-family: inherit;
@@ -386,20 +439,20 @@ export const className = css`
   }
 
   .ghost:hover {
-    background: rgba(40, 41, 48, 0.08);
+    background: rgba(255, 255, 255, 0.08);
     opacity: 1;
   }
 
   .ghost-active {
-    background: #282930;
-    color: #edeef2;
+    background: #f4f5f8;
+    color: #0b0c10;
     border-radius: 999px;
     padding: 4px 9px;
     opacity: 1;
   }
 
   .ghost-active:hover {
-    background: #3d3f4a;
+    background: #ffffff;
   }
 
   .ghost-icon {
@@ -409,7 +462,7 @@ export const className = css`
 
   .hairline {
     height: 1px;
-    background: rgba(40, 41, 48, 0.08);
+    background: rgba(255, 255, 255, 0.08);
     margin: 10px 0;
   }
 
@@ -421,7 +474,7 @@ export const className = css`
     padding: 6px 4px;
     margin: 0 -4px;
     border-radius: 8px;
-    border-bottom: 1px solid rgba(40, 41, 48, 0.06);
+    border-bottom: 1px solid rgba(255, 255, 255, 0.06);
   }
 
   .row:last-child {
@@ -435,7 +488,7 @@ export const className = css`
   }
 
   .row-click:hover {
-    background: rgba(40, 41, 48, 0.055);
+    background: rgba(255, 255, 255, 0.055);
   }
 
   .ev-grid {
@@ -524,7 +577,7 @@ export const className = css`
     width: 100%;
     height: 4px;
     border-radius: 999px;
-    background: rgba(40, 41, 48, 0.1);
+    background: rgba(255, 255, 255, 0.1);
     overflow: hidden;
     margin-bottom: 6px;
   }
@@ -532,7 +585,7 @@ export const className = css`
   .progress-fill {
     height: 100%;
     border-radius: 999px;
-    background: #282930;
+    background: #f4f5f8;
   }
 
   .next-label {
@@ -581,7 +634,7 @@ export const className = css`
     padding: 6px 5px;
     margin: 0 -5px;
     border-radius: 8px;
-    border-bottom: 1px solid rgba(40, 41, 48, 0.06);
+    border-bottom: 1px solid rgba(255, 255, 255, 0.06);
     cursor: pointer;
     transition: background 130ms ease;
   }
@@ -592,7 +645,7 @@ export const className = css`
   }
 
   .repo-row:hover {
-    background: rgba(40, 41, 48, 0.06);
+    background: rgba(255, 255, 255, 0.06);
   }
 
   .repo-left {
@@ -652,7 +705,7 @@ export const className = css`
     font-size: 10px;
     opacity: 0.58;
     padding: 0 0 6px 14px;
-    border-bottom: 1px solid rgba(40, 41, 48, 0.06);
+    border-bottom: 1px solid rgba(255, 255, 255, 0.06);
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
     overflow: hidden;
@@ -660,7 +713,7 @@ export const className = css`
   }
 
   .net-test-btn {
-    background: rgba(40, 41, 48, 0.07);
+    background: rgba(255, 255, 255, 0.07);
     border: none;
     border-radius: 6px;
     color: inherit;
@@ -675,7 +728,7 @@ export const className = css`
   }
 
   .net-test-btn:hover {
-    background: rgba(40, 41, 48, 0.14);
+    background: rgba(255, 255, 255, 0.14);
     opacity: 1;
   }
 
@@ -685,7 +738,7 @@ export const className = css`
     gap: 12px;
     margin-top: 10px;
     padding-top: 10px;
-    border-top: 1px solid rgba(40, 41, 48, 0.08);
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
   }
 
   .metric-head {
@@ -701,14 +754,14 @@ export const className = css`
     width: 100%;
     height: 3px;
     border-radius: 999px;
-    background: rgba(40, 41, 48, 0.1);
+    background: rgba(255, 255, 255, 0.1);
     overflow: hidden;
   }
 
   .bar-fill {
     height: 100%;
     border-radius: 999px;
-    background: #282930;
+    background: #f4f5f8;
   }
 
   .tools-line {
@@ -733,7 +786,7 @@ export const className = css`
     font-weight: 600;
     padding: 2px 7px;
     border-radius: 999px;
-    background: rgba(40, 41, 48, 0.075);
+    background: rgba(255, 255, 255, 0.075);
     font-variant-numeric: tabular-nums;
     flex-shrink: 0;
   }
@@ -764,11 +817,11 @@ export const className = css`
   .batt-fill {
     height: 100%;
     border-radius: 1px;
-    background: #2e7d5b;
+    background: #34d399;
   }
 
   .batt-fill-low {
-    background: #b07219;
+    background: #fbbf24;
   }
 
   .audio-list {
@@ -783,7 +836,7 @@ export const className = css`
   }
 
   .audio-list::-webkit-scrollbar-thumb {
-    background: rgba(40, 41, 48, 0.16);
+    background: rgba(255, 255, 255, 0.16);
     border-radius: 999px;
   }
 
@@ -800,11 +853,11 @@ export const className = css`
   }
 
   .audio-row:hover {
-    background: rgba(40, 41, 48, 0.065);
+    background: rgba(255, 255, 255, 0.065);
   }
 
   .audio-row-active {
-    background: rgba(40, 41, 48, 0.085);
+    background: rgba(255, 255, 255, 0.085);
   }
 
   .audio-row-left {
@@ -841,7 +894,7 @@ export const className = css`
   }
 
   .audio-mini-btn {
-    background: rgba(40, 41, 48, 0.08);
+    background: rgba(255, 255, 255, 0.08);
     border: none;
     border-radius: 6px;
     color: inherit;
@@ -854,12 +907,12 @@ export const className = css`
   }
 
   .audio-mini-btn:hover {
-    background: rgba(40, 41, 48, 0.16);
+    background: rgba(255, 255, 255, 0.16);
   }
 
   .audio-mini-btn-dark {
-    background: #282930;
-    color: #edeef2;
+    background: #f4f5f8;
+    color: #0b0c10;
   }
 
   .audio-mini-btn-dark:hover {
@@ -873,13 +926,13 @@ export const className = css`
     gap: 8px;
     margin-top: 7px;
     padding: 6px 0 0;
-    border-top: 1px solid rgba(40, 41, 48, 0.08);
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
   }
 
   .audio-section {
     margin-top: 9px;
     padding-top: 8px;
-    border-top: 1px solid rgba(40, 41, 48, 0.08);
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
   }
 
   .audio-sec-head {
@@ -904,7 +957,7 @@ export const className = css`
   }
 
   .eq-pill {
-    background: rgba(40, 41, 48, 0.065);
+    background: rgba(255, 255, 255, 0.065);
     border: 1px solid transparent;
     border-radius: 7px;
     color: inherit;
@@ -920,24 +973,24 @@ export const className = css`
   }
 
   .eq-pill:hover {
-    background: rgba(40, 41, 48, 0.13);
+    background: rgba(255, 255, 255, 0.13);
   }
 
   .eq-pill-active {
-    background: #282930;
-    color: #edeef2;
+    background: #f4f5f8;
+    color: #0b0c10;
     font-weight: 600;
   }
 
   .eq-pill-active:hover {
-    background: #25262d;
+    background: #ffffff;
   }
 
   .eq-svg-wrap {
     border-radius: 10px;
     padding: 4px 6px 2px;
-    background: rgba(255, 255, 255, 0.34);
-    border: 1px solid rgba(40, 41, 48, 0.07);
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 255, 255, 0.12);
     cursor: ns-resize;
   }
 
@@ -973,7 +1026,7 @@ export const className = css`
     gap: 8px;
     margin-top: 9px;
     padding-top: 8px;
-    border-top: 1px solid rgba(40, 41, 48, 0.08);
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
   }
 
   .find-btns {
@@ -999,7 +1052,7 @@ export const className = css`
     gap: 12px;
     margin-top: 10px;
     padding-top: 10px;
-    border-top: 1px solid rgba(40, 41, 48, 0.08);
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
   }
 
   .spark-col {
@@ -1018,7 +1071,20 @@ export const className = css`
   .disk-row {
     margin-top: 9px;
     padding-top: 8px;
-    border-top: 1px solid rgba(40, 41, 48, 0.07);
+    border-top: 1px solid rgba(255, 255, 255, 0.07);
+  }
+
+  .chem-wrap {
+    margin-top: 10px;
+    padding-top: 10px;
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
+  }
+
+  .chem-svg {
+    width: 100%;
+    height: auto;
+    display: block;
+    overflow: visible;
   }
 `;
 
@@ -1044,8 +1110,8 @@ const Sparkline = ({ values, id, width = 128, height = 34 }) => {
     <svg className="spark-svg" viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none">
       <defs>
         <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="#282930" stopOpacity="0.18" />
-          <stop offset="100%" stopColor="#282930" stopOpacity="0" />
+          <stop offset="0%" stopColor="#f4f5f8" stopOpacity="0.18" />
+          <stop offset="100%" stopColor="#f4f5f8" stopOpacity="0" />
         </linearGradient>
       </defs>
       <line
@@ -1053,7 +1119,7 @@ const Sparkline = ({ values, id, width = 128, height = 34 }) => {
         y1={(height / 2).toFixed(1)}
         x2={width}
         y2={(height / 2).toFixed(1)}
-        stroke="rgba(40, 41, 48, 0.08)"
+        stroke="rgba(255, 255, 255, 0.08)"
         strokeWidth="1"
         strokeDasharray="2 2"
       />
@@ -1061,13 +1127,227 @@ const Sparkline = ({ values, id, width = 128, height = 34 }) => {
       <path
         d={lineD}
         fill="none"
-        stroke="#282930"
+        stroke="#f4f5f8"
         strokeWidth="1.45"
         strokeLinecap="round"
         strokeLinejoin="round"
       />
-      <circle cx={last[0]} cy={last[1]} r="2.4" fill="#282930" />
+      <circle cx={last[0]} cy={last[1]} r="2.4" fill="#f4f5f8" />
     </svg>
+  );
+};
+
+const CaffeineMonitor = ({ compute = {}, disk = {}, theme = {} }) => {
+  const fg = '#f4f5f8';
+  const bg = '#14151b';
+  const muted = 'rgba(244, 245, 248, 0.62)';
+
+  const cpuPct = Math.max(0, Math.min(100, Number(compute.cpu_pct) || 0));
+  const memPct = Math.max(0, Math.min(100, Number(compute.mem_pct) || 0));
+  const memUsed = compute.mem_used_gb || 0;
+  const memTotal = compute.mem_total_gb || 8;
+  const swapUsed = Math.round(Number(compute.swap_used_mb) || 0);
+  const swapPct = Math.max(0, Math.min(100, Math.round(Number(compute.swap_pct) || 0)));
+  const swapLabel =
+    swapUsed >= 1024
+      ? `${(swapUsed / 1024).toFixed(1)}G · ${swapPct}%`
+      : `${swapUsed}M · ${swapPct}%`;
+  const diskFree = disk.free_gb || 0;
+  const diskPct = Math.max(0, Math.min(100, Math.round(Number(disk.pct) || 0)));
+  const uptime = compute.uptime || '--';
+
+  const cpuFillOp = (0.03 + 0.14 * (cpuPct / 100)).toFixed(3);
+  const memFillOp = (0.03 + 0.14 * (memPct / 100)).toFixed(3);
+
+  const hexPts = '118,56 156.1,78 156.1,122 118,144 79.9,122 79.9,78';
+  const pentPts = '156.1,78 198.0,64.4 223.9,100.0 198.0,135.6 156.1,122';
+  const strokeProps = {
+    stroke: fg,
+    strokeWidth: 1.75,
+    strokeLinecap: 'round',
+    strokeLinejoin: 'round',
+  };
+  const labelFont = {
+    fontFamily: 'JetBrainsMono Nerd Font, ui-monospace, SF Mono, monospace',
+  };
+
+  return (
+    <div className="chem-wrap">
+      <svg
+        className="chem-svg"
+        viewBox="0 0 284 194"
+        role="img"
+        aria-label="Monitor de sistema en estructura de cafeína"
+      >
+        {/* Top metadata */}
+        <text x="4" y="13" fill={fg} fontSize="10" fontWeight="600" {...labelFont}>
+          macOS
+        </text>
+        <text x="4" y="25" fill={muted} fontSize="9.5" {...labelFont}>
+          up {uptime}
+        </text>
+        <text
+          x="280"
+          y="13"
+          textAnchor="end"
+          fill={muted}
+          fontSize="9.5"
+          letterSpacing="0.03em"
+          {...labelFont}
+        >
+          C₈H₁₀N₄O₂
+        </text>
+
+        {/* Ring fills reflecting CPU (6-ring) and RAM (5-ring) */}
+        <polygon points={hexPts} fill={fg} fillOpacity={cpuFillOp} stroke="none" />
+        <polygon points={pentPts} fill={fg} fillOpacity={memFillOp} stroke="none" />
+
+        {/* Ring skeletons */}
+        <polygon points={hexPts} fill="none" {...strokeProps} />
+        <polygon points={pentPts} fill="none" {...strokeProps} />
+
+        {/* Double bonds inside rings: C5=C4 and C8=N9 */}
+        <line x1="150.5" y1="82" x2="150.5" y2="118" {...strokeProps} strokeWidth="1.4" />
+        <line x1="216.2" y1="100.5" x2="196.2" y2="128.0" {...strokeProps} strokeWidth="1.4" />
+
+        {/* C6=O carbonyl (vertical) */}
+        <line x1="115.6" y1="56" x2="115.6" y2="34" {...strokeProps} strokeWidth="1.5" />
+        <line x1="120.4" y1="56" x2="120.4" y2="34" {...strokeProps} strokeWidth="1.5" />
+        <text x="118" y="27" textAnchor="middle" fill={fg} fontSize="11.5" fontWeight="700" {...labelFont}>
+          O
+        </text>
+
+        {/* C2=O carbonyl (down-left) */}
+        <line x1="78.7" y1="119.9" x2="56.8" y2="132.5" {...strokeProps} strokeWidth="1.5" />
+        <line x1="81.1" y1="124.1" x2="59.2" y2="136.7" {...strokeProps} strokeWidth="1.5" />
+        <text x="49" y="143" textAnchor="middle" fill={fg} fontSize="11.5" fontWeight="700" {...labelFont}>
+          O
+        </text>
+
+        {/* Methyl substituents: N1-CH3, N3-CH3, N7-CH3 */}
+        <line x1="79.9" y1="78" x2="56" y2="64" {...strokeProps} />
+        <text x="41" y="63" textAnchor="middle" fill={fg} fontSize="10" fontWeight="600" {...labelFont}>
+          H₃C
+        </text>
+
+        <line x1="118" y1="144" x2="118" y2="169" {...strokeProps} />
+        <text x="118" y="182" textAnchor="middle" fill={fg} fontSize="10" fontWeight="600" {...labelFont}>
+          CH₃
+        </text>
+
+        <line x1="198.0" y1="64.4" x2="214.5" y2="42.0" {...strokeProps} />
+        <text x="226" y="36" textAnchor="middle" fill={fg} fontSize="10" fontWeight="600" {...labelFont}>
+          CH₃
+        </text>
+
+        {/* Heteroatom Nitrogen nodes with clean background halos */}
+        {[
+          [79.9, 78],
+          [118, 144],
+          [198.0, 64.4],
+          [198.0, 135.6],
+        ].map(([nx, ny]) => (
+          <g key={`${nx}-${ny}`}>
+            <circle cx={nx} cy={ny} r="7.5" fill={bg} stroke="none" />
+            <text
+              x={nx}
+              y={ny + 4}
+              textAnchor="middle"
+              fill={fg}
+              fontSize="11.5"
+              fontWeight="700"
+              {...labelFont}
+            >
+              N
+            </text>
+          </g>
+        ))}
+
+        {/* CPU metric inside 6-membered ring */}
+        <text
+          x="118"
+          y="93"
+          textAnchor="middle"
+          fill={muted}
+          fontSize="8.5"
+          fontWeight="600"
+          letterSpacing="0.06em"
+          {...labelFont}
+        >
+          CPU
+        </text>
+        <text
+          x="118"
+          y="110"
+          textAnchor="middle"
+          fill={fg}
+          fontSize="14"
+          fontWeight="700"
+          {...labelFont}
+        >
+          {cpuPct}%
+        </text>
+
+        {/* RAM metric inside 5-membered ring */}
+        <text
+          x="186.5"
+          y="90"
+          textAnchor="middle"
+          fill={muted}
+          fontSize="8.2"
+          fontWeight="600"
+          letterSpacing="0.06em"
+          {...labelFont}
+        >
+          RAM
+        </text>
+        <text
+          x="186.5"
+          y="106"
+          textAnchor="middle"
+          fill={fg}
+          fontSize="13"
+          fontWeight="700"
+          {...labelFont}
+        >
+          {memPct}%
+        </text>
+        <text
+          x="186.5"
+          y="118"
+          textAnchor="middle"
+          fill={muted}
+          fontSize="7.4"
+          {...labelFont}
+        >
+          {memUsed}/{memTotal}G
+        </text>
+
+        {/* Bottom metadata: Disk & Swap */}
+        <text x="4" y="172" fill={muted} fontSize="8.3" fontWeight="600" letterSpacing="0.05em" {...labelFont}>
+          DISCO
+        </text>
+        <text x="4" y="185" fill={fg} fontSize="9.5" fontWeight="600" {...labelFont}>
+          {diskFree}G libres ({diskPct}%)
+        </text>
+
+        <text
+          x="280"
+          y="172"
+          textAnchor="end"
+          fill={muted}
+          fontSize="8.3"
+          fontWeight="600"
+          letterSpacing="0.05em"
+          {...labelFont}
+        >
+          SWAP
+        </text>
+        <text x="280" y="185" textAnchor="end" fill={fg} fontSize="9.5" fontWeight="600" {...labelFont}>
+          {swapLabel}
+        </text>
+      </svg>
+    </div>
   );
 };
 
@@ -1081,11 +1361,11 @@ function hexToRgba(hex, alpha) {
 }
 
 function heatColor(count) {
-  if (!count || count <= 0) return 'rgba(40, 41, 48, 0.075)';
-  if (count === 1) return '#b9bcc8';
-  if (count <= 3) return '#848899';
-  if (count <= 6) return '#525666';
-  return '#25262d';
+  if (!count || count <= 0) return 'rgba(255, 255, 255, 0.08)';
+  if (count === 1) return 'rgba(255, 255, 255, 0.28)';
+  if (count <= 3) return 'rgba(255, 255, 255, 0.50)';
+  if (count <= 6) return 'rgba(255, 255, 255, 0.74)';
+  return '#ffffff';
 }
 
 const EQ_LABELS = ['64', '125', '250', '500', '1k', '2k', '4k', '8k'];
@@ -1261,7 +1541,7 @@ const AudioDockItem = ({ audio, popStyle, fgColor }) => {
   const btConnected = btDevices.some((d) => d.connected);
   const btNamesLower = btDevices.map((d) => String(d.name || '').toLowerCase());
   const nonBtOutputs = outputs.filter((o) => btNamesLower.indexOf(String(o).toLowerCase()) === -1);
-  const strokeColor = fgColor || '#282930';
+  const strokeColor = '#f4f5f8';
 
   const pts = bands.map((val, i) => [bandX(i), dbToY(val)]);
   const lineD = buildSmoothEqPath(pts);
@@ -1569,7 +1849,7 @@ const AudioDockItem = ({ audio, popStyle, fgColor }) => {
 export const render = ({ output, error }) => {
   if (error) {
     return (
-      <div className="dock-bar" style={{ background: 'rgba(237,238,242,0.78)' }}>
+      <div className="dock-bar">
         <span className="dock-trigger">Sequoia</span>
         <span className="muted" style={{ paddingRight: 8 }}>{String(error).slice(0, 80)}</span>
       </div>
@@ -1581,7 +1861,7 @@ export const render = ({ output, error }) => {
     data = JSON.parse(output || '{}');
   } catch (e) {
     return (
-      <div className="dock-bar" style={{ background: 'rgba(237,238,242,0.78)' }}>
+      <div className="dock-bar">
         <span className="dock-trigger">Sequoia · Cargando…</span>
       </div>
     );
@@ -1589,12 +1869,11 @@ export const render = ({ output, error }) => {
 
   const theme = data.theme || {};
   const dockStyle = {
-    background: hexToRgba(theme.background || '#edeef2', 0.72),
-    color: theme.foreground || '#282930',
+    color: '#f4f5f8',
   };
   const popStyle = {
-    background: hexToRgba(theme.background || '#edeef2', 0.84),
-    color: theme.foreground || '#282930',
+    backgroundColor: 'rgba(12, 13, 18, 0.62)',
+    color: '#f4f5f8',
   };
 
   const clock = data.clock || { time: '--:--', date: '' };
@@ -2191,7 +2470,7 @@ export const render = ({ output, error }) => {
       </div>
 
       {/* 5. AUDIO (Bluetooth + Global EQ) */}
-      <AudioDockItem audio={data.audio} popStyle={popStyle} fgColor={theme.foreground} />
+      <AudioDockItem audio={data.audio} popStyle={popStyle} fgColor="#f4f5f8" />
 
       {/* 6. DISPOSITIVOS Y SISTEMA */}
       <div className="dock-item">
@@ -2281,32 +2560,7 @@ export const render = ({ output, error }) => {
               </div>
             </div>
 
-            <div className="spark-grid">
-              <div className="spark-col">
-                <div className="metric-head" style={{ marginBottom: 0 }}>
-                  <span>CPU</span>
-                  <span>{compute.cpu_pct || 0}%</span>
-                </div>
-                <Sparkline values={compute.cpu_history} id="cpu" />
-              </div>
-              <div className="spark-col">
-                <div className="metric-head" style={{ marginBottom: 0 }}>
-                  <span>RAM</span>
-                  <span>{compute.mem_used_gb || 0}/{compute.mem_total_gb || 8}G</span>
-                </div>
-                <Sparkline values={compute.mem_history} id="ram" />
-              </div>
-            </div>
-
-            <div className="disk-row">
-              <div className="metric-head">
-                <span>Disco</span>
-                <span>{disk.free_gb || 0} GB libres ({disk.pct || 0}%)</span>
-              </div>
-              <div className="bar-track">
-                <div className="bar-fill" style={{ width: `${Math.min(100, disk.pct || 0)}%` }} />
-              </div>
-            </div>
+            <CaffeineMonitor compute={compute} disk={disk} theme={theme} />
 
             {(compute.active_tools || []).length > 0 && (
               <div className="tools-line">

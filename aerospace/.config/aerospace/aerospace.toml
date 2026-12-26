@@ -19,11 +19,12 @@ on-focused-monitor-changed = ['move-mouse monitor-lazy-center']
 
 [mode.main.binding]
     # Apps & utilities
-    alt-enter = 'exec-and-forget open -na /Applications/kitty.app'
+    alt-enter = 'exec-and-forget /bin/bash -lc "$HOME/Scripts/kitty_win.sh"'
     alt-e = 'exec-and-forget open ~'
+    alt-a = 'exec-and-forget /bin/bash -lc "$HOME/Scripts/kitty_win.sh --title Comandos -o remember_window_size=no -o initial_window_width=104c -o initial_window_height=34c $HOME/Scripts/comandos.py"'
     alt-w = 'exec-and-forget /bin/bash -lc "$HOME/Scripts/set_wallpaper.sh"'
     alt-d = 'exec-and-forget /bin/bash -lc "$HOME/Scripts/toggle_reading_mode.sh"'
-    alt-g = 'exec-and-forget open -na /Applications/kitty.app --args /bin/zsh -ilc "agy"'
+    alt-g = 'exec-and-forget /bin/bash -lc "$HOME/Scripts/kitty_win.sh /bin/zsh -ilc agy"'
     alt-m = 'exec-and-forget /bin/bash -lc "$HOME/.local/bin/kandly-snip"'
     alt-shift-m = 'exec-and-forget /bin/bash -lc "$HOME/.local/bin/kandly-dictate"'
     alt-y = 'exec-and-forget /bin/bash -lc "$HOME/Scripts/widgets/actions.sh yt-search-pick"'
@@ -83,3 +84,8 @@ on-focused-monitor-changed = ['move-mouse monitor-lazy-center']
     l = 'resize width +50'
     enter = 'mode main'
     esc = 'mode main'
+
+[[on-window-detected]]
+    if.app-id = 'net.kovidgoyal.kitty'
+    if.window-title-regex-substring = '^Comandos$'
+    run = 'layout floating'
