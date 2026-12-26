@@ -39,6 +39,21 @@ alias atajos="$HOME/Scripts/comandos.py"
 alias ayuda="$HOME/Scripts/comandos.py"
 alias ag="agy"
 alias ai="agy"
+alias finder="f"
+
+# Sequoia Finder TUI (cambia el directorio de la terminal al salir)
+f() {
+  local tmp target
+  tmp="$(mktemp -t sfinder_cwd.XXXXXX)"
+  "$HOME/Scripts/finder.py" "$@" --cwd-file "$tmp"
+  if [[ -f "$tmp" ]]; then
+    target="$(command cat "$tmp")"
+    command rm -f "$tmp"
+    if [[ -n "$target" && -d "$target" && "$target" != "$PWD" ]]; then
+      builtin cd -- "$target"
+    fi
+  fi
+}
 
 # Antigravity CLI helpers (Sequoia terminal workflow)
 ask() {

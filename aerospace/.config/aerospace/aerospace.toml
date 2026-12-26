@@ -20,7 +20,7 @@ on-focused-monitor-changed = ['move-mouse monitor-lazy-center']
 [mode.main.binding]
     # Apps & utilities
     alt-enter = 'exec-and-forget /bin/bash -lc "$HOME/Scripts/kitty_win.sh"'
-    alt-e = 'exec-and-forget open ~'
+    alt-e = 'exec-and-forget /bin/bash -lc "$HOME/Scripts/kitty_win.sh --title Finder -o remember_window_size=no -o initial_window_width=136c -o initial_window_height=38c $HOME/Scripts/finder.py ~"'
     alt-a = 'exec-and-forget /bin/bash -lc "$HOME/Scripts/kitty_win.sh --title Comandos -o remember_window_size=no -o initial_window_width=104c -o initial_window_height=34c $HOME/Scripts/comandos.py"'
     alt-w = 'exec-and-forget /bin/bash -lc "$HOME/Scripts/set_wallpaper.sh"'
     alt-d = 'exec-and-forget /bin/bash -lc "$HOME/Scripts/toggle_reading_mode.sh"'
@@ -88,4 +88,9 @@ on-focused-monitor-changed = ['move-mouse monitor-lazy-center']
 [[on-window-detected]]
     if.app-id = 'net.kovidgoyal.kitty'
     if.window-title-regex-substring = '^Comandos$'
+    run = 'layout floating'
+
+[[on-window-detected]]
+    if.app-id = 'net.kovidgoyal.kitty'
+    if.window-title-regex-substring = '^Finder$'
     run = 'layout floating'
