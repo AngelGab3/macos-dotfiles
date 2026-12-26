@@ -7,7 +7,16 @@ CMD="${1:-}"
 shift || true
 
 refresh_ubersicht() {
-    osascript -e 'tell application id "tracesOf.Uebersicht" to refresh' >/dev/null 2>&1 || true
+    [ "${SEQUOIA_NO_REFRESH:-0}" = "1" ] && return 0
+    local target="${1:-sequoia-dock}"
+    osascript \
+        -e 'tell application id "tracesOf.Uebersicht"' \
+        -e 'set wids to id of every widget' \
+        -e 'repeat with wid in wids' \
+        -e 'set s to wid as text' \
+        -e "if s contains \"$target\" then refresh widget id s" \
+        -e 'end repeat' \
+        -e 'end tell' >/dev/null 2>&1 || true
 }
 
 ensure_kandly_server() {
@@ -68,27 +77,27 @@ EOF
 case "$CMD" in
     pomo-toggle)
         "$POMO_BIN" toggle >/dev/null 2>&1 || true
-        refresh_ubersicht
+        refresh_ubersicht sequoia-dock
         ;;
     pomo-skip)
         "$POMO_BIN" skip >/dev/null 2>&1 || true
-        refresh_ubersicht
+        refresh_ubersicht sequoia-dock
         ;;
     pomo-reset)
         "$POMO_BIN" reset >/dev/null 2>&1 || true
-        refresh_ubersicht
+        refresh_ubersicht sequoia-dock
         ;;
     toggle-reading)
         /bin/bash "$HOME/Scripts/toggle_reading_mode.sh" >/dev/null 2>&1 || true
-        refresh_ubersicht
+        refresh_ubersicht sequoia-dock
         ;;
     lock-toggle)
         "$LOCK_BIN" toggle >/dev/null 2>&1 || true
-        refresh_ubersicht
+        refresh_ubersicht sequoia-dock
         ;;
     lock-link-toggle)
         "$LOCK_BIN" toggle-link >/dev/null 2>&1 || true
-        refresh_ubersicht
+        refresh_ubersicht sequoia-dock
         ;;
     open-notion-cal)
         open -a "Notion Calendar" >/dev/null 2>&1 || open -a "Calendar"
@@ -159,14 +168,17 @@ EOF
         fi
         if [ "$MOD" = "folders" ]; then
             "$FETCH_BIN" folders --force >/dev/null 2>&1 || true
+            refresh_ubersicht quick-folders
         elif [ "$MOD" = "flashcards" ]; then
             "$FETCH_BIN" flashcards --force >/dev/null 2>&1 || true
+            refresh_ubersicht flashcards
         elif [ "$MOD" = "audio" ]; then
             "$FETCH_BIN" dock --force audio >/dev/null 2>&1 || true
+            refresh_ubersicht sequoia-dock
         else
             "$FETCH_BIN" dock --force "$MOD" >/dev/null 2>&1 || true
+            refresh_ubersicht sequoia-dock
         fi
-        refresh_ubersicht
         ;;
     open-url)
         URL="${1:-}"
@@ -192,13 +204,16 @@ EOF
             -d '{"slot":"all"}' >/dev/null 2>&1 || true
         osascript -e 'display notification "Micro-modelos locales descargados de RAM" with title "Kandly"' >/dev/null 2>&1 || true
         "$FETCH_BIN" dock --force kandly >/dev/null 2>&1 || true
-        refresh_ubersicht
+        refresh_ubersicht sequoia-dock
+        refresh_ubersicht flashcards
         ;;
     kandly-start-server)
         bash "$HOME/Documents/My_notes/studio_worker/scripts/install_server_autostart.sh" install 8765 >/dev/null 2>&1 || true
         sleep 1
         "$FETCH_BIN" dock --force kandly >/dev/null 2>&1 || true
-        refresh_ubersicht
+        "$FETCH_BIN" flashcards --force >/dev/null 2>&1 || true
+        refresh_ubersicht sequoia-dock
+        refresh_ubersicht flashcards
         ;;
     kandly-snip)
         if [ -x "$HOME/.local/bin/kandly-snip" ]; then
@@ -213,7 +228,7 @@ EOF
         ensure_kandly_server || true
         open "http://127.0.0.1:8765/"
         if [ "$WAS_OFFLINE" -eq 1 ]; then
-            ("$FETCH_BIN" dock --force kandly >/dev/null 2>&1 || true; refresh_ubersicht) &
+            ("$FETCH_BIN" dock --force kandly >/dev/null 2>&1 || true; refresh_ubersicht sequoia-dock; refresh_ubersicht flashcards) &
         fi
         ;;
     kandly-show-qr)
@@ -245,6 +260,19 @@ EOF
         pkill -f "yt_search_overlay" >/dev/null 2>&1 || true
         if [ -x "$HOME/Scripts/widgets/yt_search_overlay" ]; then
             "$HOME/Scripts/widgets/yt_search_overlay" --inline "$X" "$Y" "$W" "$H" "$BG" "$FG" >/dev/null 2>&1 &
+        fi
+        ;;
+    yt-radio-search-inline)
+        X="${1:-0}"
+        Y="${2:-0}"
+        W="${3:-268}"
+        H="${4:-31}"
+        BG="${5:-#edeef2}"
+        FG="${6:-#282930}"
+        ensure_yt_daemon || true
+        pkill -f "yt_search_overlay" >/dev/null 2>&1 || true
+        if [ -x "$HOME/Scripts/widgets/yt_search_overlay" ]; then
+            "$HOME/Scripts/widgets/yt_search_overlay" --inline "$X" "$Y" "$W" "$H" "$BG" "$FG" --radio >/dev/null 2>&1 &
         fi
         ;;
     yt-search|yt-search-pick)
@@ -282,11 +310,11 @@ EOF
             exit 0
         fi
         "$FETCH_BIN" dock --force hardware >/dev/null 2>&1 || true
-        refresh_ubersicht
+        refresh_ubersicht sequoia-dock
         (
             "$FETCH_BIN" speedtest-run >/dev/null 2>&1 || true
             "$FETCH_BIN" dock --force hardware >/dev/null 2>&1 || true
-            osascript -e 'tell application id "tracesOf.Uebersicht" to refresh' >/dev/null 2>&1 || true
+            SEQUOIA_NO_REFRESH=0 refresh_ubersicht sequoia-dock
         ) >/dev/null 2>&1 &
         ;;
     audio-bt-connect)
@@ -307,7 +335,7 @@ EOF
             fi
             rm -f "$HOME/.cache/sequoia-widgets/bt_devices.json" "$HOME/.cache/sequoia-widgets/audio.json"
             "$FETCH_BIN" dock --force audio >/dev/null 2>&1 || true
-            refresh_ubersicht
+            refresh_ubersicht sequoia-dock
         fi
         ;;
     audio-bt-disconnect)
@@ -317,7 +345,7 @@ EOF
             sleep 0.4
             rm -f "$HOME/.cache/sequoia-widgets/bt_devices.json" "$HOME/.cache/sequoia-widgets/audio.json"
             "$FETCH_BIN" dock --force audio >/dev/null 2>&1 || true
-            refresh_ubersicht
+            refresh_ubersicht sequoia-dock
         fi
         ;;
     audio-set-output)
@@ -326,21 +354,21 @@ EOF
             "$FETCH_BIN" audio-set-target "$NAME" >/dev/null 2>&1 || true
             rm -f "$HOME/.cache/sequoia-widgets/audio.json"
             "$FETCH_BIN" dock --force audio >/dev/null 2>&1 || true
-            refresh_ubersicht
+            refresh_ubersicht sequoia-dock
         fi
         ;;
     audio-toggle-mic)
         "$FETCH_BIN" audio-toggle-mic >/dev/null 2>&1 || true
         rm -f "$HOME/.cache/sequoia-widgets/audio.json"
         "$FETCH_BIN" dock --force audio >/dev/null 2>&1 || true
-        refresh_ubersicht
+        refresh_ubersicht sequoia-dock
         ;;
     audio-eq-preset)
         PRESET="${1:-Standard}"
         "$FETCH_BIN" audio-eq-preset "$PRESET" >/dev/null 2>&1 || true
         rm -f "$HOME/.cache/sequoia-widgets/audio.json"
         "$FETCH_BIN" dock --force audio >/dev/null 2>&1 || true
-        refresh_ubersicht
+        refresh_ubersicht sequoia-dock
         ;;
     audio-eq-bands)
         PRESET="${1:-Custom 1}"
@@ -360,7 +388,7 @@ EOF
         fi
         rm -f "$HOME/.cache/sequoia-widgets/audio.json"
         "$FETCH_BIN" dock --force audio >/dev/null 2>&1 || true
-        refresh_ubersicht
+        refresh_ubersicht sequoia-dock
         ;;
     audio-install-blackhole)
         "$HOME/Scripts/kitty_win.sh" /bin/zsh -ilc 'brew install --cask blackhole-2ch && sudo killall coreaudiod; echo ""; echo "BlackHole 2ch listo! Presiona Enter para cerrar."; read'
@@ -380,7 +408,7 @@ EOF
         if [ "$MODE" = "stop" ]; then
             rm -f "$HOME/.cache/sequoia-widgets/audio.json"
             "$FETCH_BIN" dock --force audio >/dev/null 2>&1 || true
-            refresh_ubersicht
+            refresh_ubersicht sequoia-dock
             exit 0
         fi
         case "$MODE" in
@@ -396,7 +424,7 @@ EOF
             afplay "$FIND_WAV" >/dev/null 2>&1
             rm -f "$FIND_PID_FILE"
             "$FETCH_BIN" dock --force audio >/dev/null 2>&1 || true
-            refresh_ubersicht
+            SEQUOIA_NO_REFRESH=0 refresh_ubersicht sequoia-dock
         ) >/dev/null 2>&1 &
         SUB_PID=$!
         sleep 0.1
@@ -404,7 +432,25 @@ EOF
         printf '%s\n%s\n' "$AF_PID" "$MODE" > "$FIND_PID_FILE"
         rm -f "$HOME/.cache/sequoia-widgets/audio.json"
         "$FETCH_BIN" dock --force audio >/dev/null 2>&1 || true
-        refresh_ubersicht
+        refresh_ubersicht sequoia-dock
+        ;;
+    ada-toggle|ada-voice)
+        "$HOME/Scripts/ada/ada_ctl.sh" toggle
+        ;;
+    ada-mic)
+        "$HOME/Scripts/ada/ada_ctl.sh" mic
+        ;;
+    ada-text)
+        "$HOME/Scripts/ada/ada_ctl.sh" text
+        ;;
+    ada-wake-toggle)
+        "$HOME/Scripts/ada/ada_ctl.sh" wake-toggle
+        ;;
+    ada-stop)
+        "$HOME/Scripts/ada/ada_ctl.sh" stop
+        ;;
+    ada-reset)
+        "$HOME/Scripts/ada/ada_ctl.sh" reset
         ;;
     *)
         echo "Unknown action: $CMD" >&2

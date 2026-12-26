@@ -36,6 +36,13 @@ pub fn is_img_ext(ext: &str) -> bool {
     )
 }
 
+pub fn is_audio_ext(ext: &str) -> bool {
+    matches!(
+        ext,
+        ".m4a" | ".mp3" | ".flac" | ".wav" | ".opus" | ".ogg" | ".aac"
+    )
+}
+
 pub fn is_code_ext(ext: &str) -> bool {
     matches!(
         ext,
@@ -340,6 +347,157 @@ pub fn render_image_png(img_path: &Path) -> Option<PathBuf> {
         return Some(out_png);
     }
     None
+}
+
+pub fn read_audio_preview(audio_path: &Path) -> (Vec<String>, Option<PathBuf>) {
+    let path_env = enriched_path();
+    let ffprobe = resolve_bin("ffprobe", &["/opt/homebrew/bin/ffprobe"]);
+    let ffmpeg = resolve_bin("ffmpeg", &["/opt/homebrew/bin/ffmpeg"]);
+
+    let mut lines: Vec<String> = Vec::new();
+    let mut cmd = Command::new(&ffprobe);
+    cmd.env("PATH", &path_env).args([
+        "-v",
+        "quiet",
+        "-print_format",
+        "json",
+        "-show_format",
+        "-show_streams",
+    ]);
+    cmd.arg(audio_path);
+
+    let mut has_cover_stream = false;
+    if let Ok(out) = run_command_timeout(&mut cmd, Duration::from_secs(4)) {
+        if out.status.success() {
+            if let Ok(val) = serde_json::from_slice::<serde_json::Value>(&out.stdout) {
+                let fmt = val.get("format");
+                let tags = fmt.and_then(|f| f.get("tags"));
+
+                let get_tag = |k: &str| -> Option<String> {
+                    let obj = tags?.as_object()?;
+                    for (tk, tv) in obj {
+                        if tk.eq_ignore_ascii_case(k) {
+                            let s = tv.as_str()?.trim();
+                            if !s.is_empty() {
+                                return Some(s.to_string());
+                            }
+                        }
+                    }
+                    None
+                };
+
+                if let Some(t) = get_tag("title") {
+                    lines.push(format!("{}{}♪ {}{}", BOLD, fg(FG_PRIMARY), t, RESET));
+                }
+                if let Some(a) = get_tag("artist") {
+                    lines.push(format!("{}Artista: {}{}{}", fg(FG_MUTED), fg(FG_PRIMARY), a, RESET));
+                }
+                if let Some(al) = get_tag("album") {
+                    lines.push(format!("{}Álbum:   {}{}{}", fg(FG_MUTED), fg(FG_PRIMARY), al, RESET));
+                }
+                if !lines.is_empty() {
+                    lines.push(String::new());
+                }
+
+                if let Some(dur_s) = fmt
+                    .and_then(|f| f.get("duration"))
+                    .and_then(|d| d.as_str())
+                    .and_then(|s| s.parse::<f64>().ok())
+                {
+                    let total = dur_s.round() as u64;
+                    let m = total / 60;
+                    let r = total % 60;
+                    lines.push(format!("{}Duración:   {}:{:02}{}", fg(FG_SECONDARY), m, r, RESET));
+                }
+
+                if let Some(br) = fmt
+                    .and_then(|f| f.get("bit_rate"))
+                    .and_then(|b| b.as_str())
+                    .and_then(|s| s.parse::<u64>().ok())
+                {
+                    lines.push(format!("{}Bitrate:    {} kbps{}", fg(FG_SECONDARY), br / 1000, RESET));
+                }
+
+                if let Some(streams) = val.get("streams").and_then(|s| s.as_array()) {
+                    for st in streams {
+                        let ctype = st.get("codec_type").and_then(|v| v.as_str()).unwrap_or("");
+                        if ctype == "audio" {
+                            let codec = st
+                                .get("codec_name")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("")
+                                .to_uppercase();
+                            let sr = st
+                                .get("sample_rate")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("");
+                            let ch = st.get("channels").and_then(|v| v.as_u64()).unwrap_or(0);
+                            if !codec.is_empty() {
+                                lines.push(format!("{}Códec:      {}{}", fg(FG_SECONDARY), codec, RESET));
+                            }
+                            if !sr.is_empty() {
+                                let khz = sr.parse::<f64>().map(|v| format!("{:.1} kHz", v / 1000.0)).unwrap_or_else(|_| sr.to_string());
+                                lines.push(format!("{}Frecuencia: {}{}", fg(FG_SECONDARY), khz, RESET));
+                            }
+                            if ch > 0 {
+                                let ch_lbl = if ch == 2 { "Estéreo (2)" } else if ch == 1 { "Mono (1)" } else { "Multi" };
+                                lines.push(format!("{}Canales:    {}{}", fg(FG_SECONDARY), ch_lbl, RESET));
+                            }
+                        } else if ctype == "video" {
+                            has_cover_stream = true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if lines.is_empty() {
+        lines.push(format!("{}Archivo de audio{}", fg(FG_SECONDARY), RESET));
+    }
+    lines.push(String::new());
+    lines.push(format!(
+        "{}Enter: reproducir en Sequoia Orb{}",
+        fg(ACCENT_CLEAN),
+        RESET
+    ));
+
+    let mut cover_path = None;
+    if in_kitty() && has_cover_stream {
+        if let Some(mt) = mtime_ns(audio_path) {
+            let cache = ensure_cache_dir();
+            let digest = sha1_hex16(&format!("art|{}|{}", audio_path.display(), mt));
+            let out_png = cache.join(format!("art_{}.png", digest));
+            if out_png.is_file() && fs::metadata(&out_png).map(|m| m.len() > 0).unwrap_or(false) {
+                cover_path = Some(out_png);
+            } else {
+                let mut fcmd = Command::new(&ffmpeg);
+                fcmd.env("PATH", &path_env).args([
+                    "-y",
+                    "-hide_banner",
+                    "-loglevel",
+                    "error",
+                    "-i",
+                ]);
+                fcmd.arg(audio_path).args([
+                    "-an",
+                    "-vcodec",
+                    "png",
+                    "-frames:v",
+                    "1",
+                ]);
+                fcmd.arg(&out_png);
+                let ok = run_command_timeout(&mut fcmd, Duration::from_secs(4))
+                    .map(|o| o.status.success())
+                    .unwrap_or(false);
+                if ok && out_png.is_file() && fs::metadata(&out_png).map(|m| m.len() > 0).unwrap_or(false) {
+                    cover_path = Some(out_png);
+                }
+            }
+        }
+    }
+
+    (lines, cover_path)
 }
 
 // ── Live LaTeX compiler ─────────────────────────────────────────────────────

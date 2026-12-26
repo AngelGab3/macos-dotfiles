@@ -217,8 +217,10 @@ final class InlineOverlayController: NSObject, NSWindowDelegate, NSTextFieldDele
     private let panel: KeyablePanel
     private let textField = SearchField()
     private var submitted = false
+    private let radioMode: Bool
 
-    init(rect: NSRect, bgHex: String, fgHex: String) {
+    init(rect: NSRect, bgHex: String, fgHex: String, radioMode: Bool = false) {
+        self.radioMode = radioMode
         let fg = colorFromHex(fgHex)
         let bg = colorFromHex(bgHex)
 
@@ -268,7 +270,7 @@ final class InlineOverlayController: NSObject, NSWindowDelegate, NSTextFieldDele
         textField.font = NSFont.systemFont(ofSize: 11.5, weight: .regular)
         textField.textColor = fg
         textField.placeholderAttributedString = NSAttributedString(
-            string: "Buscar canción o link…",
+            string: radioMode ? "Buscar estación de radio o género…" : "Buscar canción o link…",
             attributes: [
                 .foregroundColor: fg.withAlphaComponent(0.45),
                 .font: NSFont.systemFont(ofSize: 11.5, weight: .regular),
@@ -308,8 +310,14 @@ final class InlineOverlayController: NSObject, NSWindowDelegate, NSTextFieldDele
             if q.isEmpty {
                 exit(0)
             }
-            postJSON(path: "/api/search", body: ["query": q], timeout: 24.0) { _ in
-                exit(0)
+            if radioMode {
+                postJSON(path: "/api/radio/search", body: ["query": q], timeout: 12.0) { _ in
+                    exit(0)
+                }
+            } else {
+                postJSON(path: "/api/search", body: ["query": q], timeout: 24.0) { _ in
+                    exit(0)
+                }
             }
             return true
         }
@@ -584,11 +592,12 @@ if args.first == "--inline", args.count >= 5,
    let h = Double(args[4]) {
     let bgHex = args.count >= 6 ? args[5] : "#edeef2"
     let fgHex = args.count >= 7 ? args[6] : "#282930"
+    let radioMode = args.contains("--radio")
     let screenFrame = NSScreen.main?.frame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
     let appkitX = screenFrame.minX + CGFloat(x)
     let appkitY = screenFrame.maxY - CGFloat(y) - CGFloat(h)
     let rect = NSRect(x: appkitX, y: appkitY, width: CGFloat(w), height: CGFloat(h))
-    let ctrl = InlineOverlayController(rect: rect, bgHex: bgHex, fgHex: fgHex)
+    let ctrl = InlineOverlayController(rect: rect, bgHex: bgHex, fgHex: fgHex, radioMode: radioMode)
     ctrl.show()
     app.run()
 } else {

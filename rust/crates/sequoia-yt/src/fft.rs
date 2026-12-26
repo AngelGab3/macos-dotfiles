@@ -2,10 +2,10 @@ use rustfft::{num_complex::Complex, Fft, FftPlanner};
 use std::f32::consts::PI;
 use std::sync::Arc;
 
-pub const SAMPLE_RATE: usize = 44100;
+pub const SAMPLE_RATE: usize = 48000;
 pub const CHANNELS: usize = 2;
-pub const CHUNK_FRAMES: usize = 1470; // 33.33ms -> 30 Hz
-pub const CHUNK_BYTES: usize = CHUNK_FRAMES * CHANNELS * 2; // s16le stereo = 5880 bytes
+pub const CHUNK_FRAMES: usize = 1600; // 33.33ms -> 30 Hz (native Opus 48 kHz)
+pub const CHUNK_BYTES: usize = CHUNK_FRAMES * CHANNELS * 2; // s16le stereo = 6400 bytes
 pub const CHUNK_DURATION: f64 = CHUNK_FRAMES as f64 / SAMPLE_RATE as f64;
 pub const NUM_BANDS: usize = 12;
 

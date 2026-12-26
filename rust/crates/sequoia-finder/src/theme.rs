@@ -286,7 +286,9 @@ pub fn icon_for_entry(
         ".png" | ".jpg" | ".jpeg" | ".webp" | ".heic" | ".gif" | ".bmp" | ".tiff" => {
             ("\u{f1c5}", FG_SECONDARY)
         }
-        ".mp3" | ".wav" | ".m4a" | ".flac" => ("\u{f1c7}", FG_SECONDARY),
+        ".mp3" | ".wav" | ".m4a" | ".flac" | ".opus" | ".ogg" | ".aac" => {
+            ("\u{f1c7}", FG_SECONDARY)
+        }
         ".mp4" | ".mov" | ".mkv" | ".webm" => ("\u{f1c8}", FG_SECONDARY),
         ".zip" | ".tar" | ".gz" | ".xz" | ".7z" => ("\u{f1c6}", ACCENT_DIRTY),
         ".dmg" => ("\u{f0a0}", FG_SECONDARY),

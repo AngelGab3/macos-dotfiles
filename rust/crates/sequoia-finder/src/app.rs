@@ -9,9 +9,9 @@ use crate::macos_ops::{
     OpenWithApp,
 };
 use crate::preview::{
-    build_dir_preview, compile_latex, get_pdf_page_count, in_kitty, is_img_ext, is_pdf_ext,
-    is_pdf_stale, is_tex_ext, kitty_clear_seq, kitty_place_seq, read_text_preview, KittyBox,
-    render_image_png, render_pdf_page, sibling_pdf, LatexResult,
+    build_dir_preview, compile_latex, get_pdf_page_count, in_kitty, is_audio_ext, is_img_ext,
+    is_pdf_ext, is_pdf_stale, is_tex_ext, kitty_clear_seq, kitty_place_seq, read_audio_preview,
+    read_text_preview, KittyBox, render_image_png, render_pdf_page, sibling_pdf, LatexResult,
 };
 use crate::theme::{
     bg, display_width, fg, format_mtime, format_size, icon_for_entry, pad_vis, pad_vis_align,
@@ -305,6 +305,12 @@ fn build_sidebar_items() -> Vec<SidebarItem> {
         home.join("Downloads"),
         "Favoritos",
         "\u{f019}",
+    );
+    add(
+        "Music".into(),
+        home.join("Music"),
+        "Favoritos",
+        "\u{f001}",
     );
     add(
         "Linux".into(),
@@ -716,6 +722,9 @@ impl SequoiaFinder {
         if is_img_ext(&ext) {
             return format!("img|{}|{}", entry.path.display(), mt);
         }
+        if is_audio_ext(&ext) {
+            return format!("audio|{}|{}", entry.path.display(), mt);
+        }
         format!("text|{}|{}", entry.path.display(), mt)
     }
 
@@ -896,6 +905,10 @@ impl SequoiaFinder {
                     state.lines = lines;
                     state.is_binary = is_bin;
                 }
+            } else if is_audio_ext(&ext) {
+                let (lines, cover) = read_audio_preview(&entry.path);
+                state.lines = lines;
+                state.image_path = cover;
             } else if is_img_ext(&ext) {
                 if in_kitty() {
                     state.image_path = render_image_png(&entry.path);
@@ -1203,12 +1216,84 @@ impl SequoiaFinder {
         picked
     }
 
+    fn play_audio_in_orb(&mut self, path: &Path, name: &str) {
+        let p_str = path.to_string_lossy().into_owned();
+        let body = serde_json::json!({
+            "path": p_str,
+            "title": name,
+        })
+        .to_string();
+
+        let post_once = |b: &str| -> bool {
+            use std::net::TcpStream;
+            let Ok(mut stream) =
+                TcpStream::connect_timeout(&"127.0.0.1:8767".parse().unwrap(), Duration::from_millis(500))
+            else {
+                return false;
+            };
+            let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
+            let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+            let req = format!(
+                "POST /api/play-local HTTP/1.1\r\nHost: 127.0.0.1:8767\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                b.len(),
+                b
+            );
+            if stream.write_all(req.as_bytes()).is_err() {
+                return false;
+            }
+            let _ = stream.flush();
+            let mut resp = [0u8; 64];
+            let n = io::Read::read(&mut stream, &mut resp).unwrap_or(0);
+            n > 0 && std::str::from_utf8(&resp[..n]).map(|s| s.contains("200")).unwrap_or(false)
+        };
+
+        let mut ok = post_once(&body);
+        if !ok {
+            let yt_bin = home_dir().join("Scripts").join("bin").join("sequoia-yt");
+            if yt_bin.is_file() {
+                let _ = Command::new(&yt_bin)
+                    .env("PATH", enriched_path())
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .spawn();
+                for _ in 0..12 {
+                    thread::sleep(Duration::from_millis(120));
+                    if post_once(&body) {
+                        ok = true;
+                        break;
+                    }
+                }
+            }
+        }
+
+        if ok {
+            self.set_status(
+                format!("♪ Reproduciendo en Sequoia Orb: {}", name),
+                ACCENT_CLEAN,
+                3.5,
+            );
+        } else {
+            let _ = Command::new("open")
+                .arg(path)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn();
+            self.set_status(format!("Abriendo {} (app por defecto)", name), FG_SECONDARY, 2.5);
+        }
+    }
+
     fn open_entry(&mut self, entry: DirEntry) {
         if entry.is_dir {
             self.navigate_to(&entry.path, None);
             return;
         }
         let ext = entry.ext();
+        if is_audio_ext(&ext) {
+            self.play_audio_in_orb(&entry.path, &entry.name);
+            return;
+        }
         if is_pdf_ext(&ext) {
             let _ = Command::new("open")
                 .args(["-a", "Skim"])
@@ -1690,6 +1775,11 @@ impl SequoiaFinder {
         if let Some(ref e) = entry {
             if is_tex_ext(&e.ext()) {
                 items.insert(3, ("l".into(), "Compilar LaTeX ahora".into(), "latex".into()));
+            } else if is_audio_ext(&e.ext()) {
+                items.insert(
+                    0,
+                    ("♪".into(), "Reproducir en Sequoia Orb".into(), "play_orb".into()),
+                );
             }
         }
         let label = if targets.len() == 1 {
@@ -1721,6 +1811,11 @@ impl SequoiaFinder {
         let entry = self.current_entry().cloned();
         self.modal = None;
         match action_id {
+            "play_orb" => {
+                if let Some(e) = entry {
+                    self.play_audio_in_orb(&e.path, &e.name);
+                }
+            }
             "open" => {
                 if let Some(e) = entry {
                     self.open_entry(e);
@@ -2806,6 +2901,18 @@ impl SequoiaFinder {
             return (format!("PDF · {}", format_size(entry.size)), ACCENT_ERR);
         }
 
+        if is_audio_ext(&ext) {
+            let ext_label = if ext.len() > 1 {
+                ext[1..].to_uppercase()
+            } else {
+                "AUDIO".to_string()
+            };
+            return (
+                format!("♪ {} · {}", ext_label, format_size(entry.size)),
+                ACCENT_CLEAN,
+            );
+        }
+
         let ext_label = if ext.len() > 1 {
             ext[1..].to_uppercase()
         } else {
@@ -3427,6 +3534,8 @@ impl SequoiaFinder {
                         "[: Ant  ]: Sig  Tab: .tex  Enter: abrir"
                     } else if self.preview.is_pdf {
                         "[: Ant  ]: Sig  Enter: Skim"
+                    } else if is_audio_ext(&entry.ext()) {
+                        "Enter: reproducir en Sequoia Orb"
                     } else {
                         "Espacio: Quick Look  Enter: abrir"
                     };
@@ -4204,6 +4313,23 @@ impl SequoiaFinder {
                 let _ = fs::create_dir_all(p);
             }
             let _ = fs::write(cf, format!("{}\n", self.cwd.display()));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_sidebar_includes_music_when_present() {
+        let music = home_dir().join("Music");
+        if music.is_dir() {
+            let items = build_sidebar_items();
+            let found = items.iter().find(|it| it.label == "Music");
+            assert!(found.is_some(), "expected Music section in sidebar");
+            assert_eq!(found.unwrap().path, music);
+            assert_eq!(found.unwrap().section, "Favoritos");
         }
     }
 }

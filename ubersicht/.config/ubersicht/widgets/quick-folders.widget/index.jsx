@@ -5,10 +5,34 @@ export const refreshFrequency = 60000;
 export const command =
   'PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:$HOME/.local/bin:$PATH" "$HOME/Scripts/bin/sequoia-fetch" folders';
 
+export const updateState = (event, previousState) => {
+  if (event.type === 'SEQUOIA/DATA') {
+    return { ...previousState, output: event.output, error: undefined };
+  }
+  if (event.error) {
+    return { ...previousState, error: event.error };
+  }
+  if (typeof event.output === 'string') {
+    return { ...previousState, output: event.output, error: undefined };
+  }
+  return previousState;
+};
+
 const ACTION = '"$HOME/Scripts/widgets/actions.sh"';
 
-const execAction = (args) => {
-  run(`PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:$HOME/.local/bin:$PATH" ${ACTION} ${args}`);
+const execAction = (args, dispatch, shouldRefetch = false) => {
+  const p = run(
+    `PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:$HOME/.local/bin:$PATH" SEQUOIA_NO_REFRESH=1 ${ACTION} ${args}`
+  );
+  if (shouldRefetch && typeof dispatch === 'function') {
+    p.then(() => run(command))
+      .then((out) => {
+        if (typeof out === 'string' && out.trim()) {
+          dispatch({ type: 'SEQUOIA/DATA', output: out });
+        }
+      })
+      .catch(() => {});
+  }
 };
 
 const sq = (s) => `'${String(s || '').replace(/'/g, "'\\''")}'`;
@@ -221,7 +245,7 @@ const FolderIcon = () => (
   </svg>
 );
 
-export const render = ({ output, error }) => {
+export const render = ({ output, error, dispatch }) => {
   if (error) {
     return (
       <div className="card">
@@ -256,7 +280,7 @@ export const render = ({ output, error }) => {
         <button
           className="ghost-icon reveal"
           title="Actualizar carpetas"
-          onClick={() => execAction('force-refresh folders')}
+          onClick={() => execAction('force-refresh folders', dispatch, true)}
         >
           ↻
         </button>

@@ -3,22 +3,24 @@ mod yt;
 
 use fft::{BandAnalyzer, CHANNELS, CHUNK_BYTES, CHUNK_DURATION, NUM_BANDS, SAMPLE_RATE};
 use sequoia_core::config::{cache_dir, config_dir};
-use sequoia_core::macos::enriched_path;
+use sequoia_core::macos::{enriched_path, notify_macos};
 use serde_json::{json, Value};
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::net::{TcpListener, TcpStream};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use yt::{
-    extract_cache_key, fetch_metadata, fetch_youtube_playlist, is_youtube_playlist_url,
-    is_youtube_url, mpv_sock, normalize_url, prune_audio_cache, search_youtube, send_mpv_ipc,
-    terminate_child, TrackItem, AUDIO_CACHE_DIR, MAX_CACHE_BYTES,
+    audio_cache_dir, curated_radio_stations, download_track_to_music, extract_cache_key,
+    fetch_metadata, fetch_youtube_playlist, find_downloaded_file_for_id, is_local_audio_path,
+    is_youtube_playlist_url, is_youtube_url, mpv_sock, normalize_url, prune_audio_cache,
+    scan_music_library, search_radio_stations, search_youtube, send_mpv_ipc, terminate_child,
+    youtube_thumbnail, RadioStation, TrackItem, MAX_CACHE_BYTES,
 };
 
 fn json_i64(v: Option<&Value>) -> Option<i64> {
@@ -208,13 +210,22 @@ struct DaemonState {
     duration: f64,
     is_live: bool,
     volume: i32,
+    quality: String, // "hifi" | "fast"
     results: Vec<TrackItem>,
     playlist: Vec<TrackItem>,
     playlist_index: i64,
     loop_mode: bool,
     shuffle: bool,
+    radio_stations: Vec<RadioStation>,
+    radio_favorites: Vec<RadioStation>,
+    radio_searching: bool,
+    radio_query: String,
+    downloads: HashMap<String, Value>,
+    library: Vec<TrackItem>,
+    prefetching: HashSet<String>,
     error: Option<String>,
     search_seq: u64,
+    radio_seq: u64,
     bands: [f64; NUM_BANDS],
     bass: f64,
     mid: f64,
@@ -245,11 +256,18 @@ impl DaemonState {
             "duration": round2(self.duration),
             "is_live": self.is_live,
             "volume": self.volume,
+            "quality": self.quality,
             "results": self.results,
             "playlist": self.playlist,
             "playlist_index": self.playlist_index,
             "loop": self.loop_mode,
             "shuffle": self.shuffle,
+            "radio_stations": self.radio_stations,
+            "radio_favorites": self.radio_favorites,
+            "radio_searching": self.radio_searching,
+            "radio_query": self.radio_query,
+            "downloads": self.downloads,
+            "library": self.library,
             "error": self.error,
             "bands": self.bands,
             "bass": self.bass,
@@ -257,6 +275,7 @@ impl DaemonState {
             "treble": self.treble,
             "energy": self.energy,
             "search_seq": self.search_seq,
+            "radio_seq": self.radio_seq,
         })
     }
 
@@ -270,6 +289,8 @@ impl DaemonState {
             "index": self.playlist_index,
             "loop": self.loop_mode,
             "shuffle": self.shuffle,
+            "quality": self.quality,
+            "radio_favorites": self.radio_favorites,
         });
         if let Ok(pretty) = serde_json::to_string_pretty(&payload) {
             let tmp = path.with_extension("tmp");
@@ -296,13 +317,22 @@ impl YouTubeAudioDaemon {
             duration: 0.0,
             is_live: false,
             volume: 80,
+            quality: "hifi".to_string(),
             results: Vec::new(),
             playlist: Vec::new(),
             playlist_index: -1,
             loop_mode: false,
             shuffle: false,
+            radio_stations: curated_radio_stations(),
+            radio_favorites: Vec::new(),
+            radio_searching: false,
+            radio_query: String::new(),
+            downloads: HashMap::new(),
+            library: scan_music_library(),
+            prefetching: HashSet::new(),
             error: None,
             search_seq: 0,
+            radio_seq: 0,
             bands: [0.0; NUM_BANDS],
             bass: 0.0,
             mid: 0.0,
@@ -343,6 +373,39 @@ impl YouTubeAudioDaemon {
             .and_then(|x| x.as_f64())
             .unwrap_or(0.0)
             .max(0.0);
+        let source = v
+            .get("source")
+            .and_then(|x| x.as_str())
+            .filter(|s| !s.is_empty())
+            .map(|s| s.to_string())
+            .unwrap_or_else(|| {
+                if Path::new(&url).is_file() {
+                    "local".to_string()
+                } else {
+                    "youtube".to_string()
+                }
+            });
+        let thumbnail = v
+            .get("thumbnail")
+            .and_then(|x| x.as_str())
+            .filter(|s| !s.is_empty())
+            .map(|s| s.to_string())
+            .or_else(|| {
+                if source == "youtube" {
+                    youtube_thumbnail(&id)
+                } else {
+                    None
+                }
+            });
+        let bitrate = v
+            .get("bitrate")
+            .and_then(|x| x.as_u64())
+            .map(|b| b as u32);
+        let codec = v
+            .get("codec")
+            .and_then(|x| x.as_str())
+            .filter(|s| !s.is_empty())
+            .map(|s| s.to_string());
         Some(TrackItem {
             id,
             title: v
@@ -359,6 +422,10 @@ impl YouTubeAudioDaemon {
                 .to_string(),
             duration,
             url,
+            thumbnail,
+            source,
+            bitrate,
+            codec,
         })
     }
 
@@ -390,6 +457,16 @@ impl YouTubeAudioDaemon {
         st.playlist = items;
         st.loop_mode = val.get("loop").and_then(|v| v.as_bool()).unwrap_or(false);
         st.shuffle = val.get("shuffle").and_then(|v| v.as_bool()).unwrap_or(false);
+        if let Some(q) = val.get("quality").and_then(|v| v.as_str()) {
+            if q == "fast" || q == "hifi" {
+                st.quality = q.to_string();
+            }
+        }
+        if let Some(rf) = val.get("radio_favorites") {
+            if let Ok(favs) = serde_json::from_value::<Vec<RadioStation>>(rf.clone()) {
+                st.radio_favorites = favs;
+            }
+        }
     }
 
     fn snapshot(&self) -> Value {
@@ -439,6 +516,11 @@ impl YouTubeAudioDaemon {
         if q.is_empty() {
             return json!({"mode": "empty", "state": self.snapshot()});
         }
+        let q_low = q.to_lowercase();
+        if q_low.starts_with("radio:") {
+            let rq = q[6..].trim();
+            return self.search_radio(rq, None);
+        }
 
         if is_youtube_playlist_url(q) {
             let url = normalize_url(q);
@@ -473,7 +555,7 @@ impl YouTubeAudioDaemon {
                         st.error = None;
                         (st.playlist[idx].clone(), idx)
                     };
-                    self.play(
+                    self.play_full(
                         &first_track.url,
                         Some(&first_track.title),
                         Some(&first_track.channel),
@@ -482,6 +564,11 @@ impl YouTubeAudioDaemon {
                         false,
                         Some(&first_track.id),
                         Some(first_idx),
+                        Some(&first_track.source),
+                        first_track.thumbnail.as_deref(),
+                        first_track.bitrate,
+                        first_track.codec.as_deref(),
+                        false,
                     );
                     json!({"mode": "playlist", "count": count, "state": self.snapshot()})
                 }
@@ -562,11 +649,56 @@ impl YouTubeAudioDaemon {
         track_id: Option<&str>,
         playlist_index: Option<usize>,
     ) -> Value {
+        self.play_full(
+            url,
+            title,
+            channel,
+            duration,
+            start_pos,
+            reuse_stream,
+            track_id,
+            playlist_index,
+            None,
+            None,
+            None,
+            None,
+            false,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn play_full(
+        self: &Arc<Self>,
+        url: &str,
+        title: Option<&str>,
+        channel: Option<&str>,
+        duration: Option<f64>,
+        start_pos: f64,
+        reuse_stream: bool,
+        track_id: Option<&str>,
+        playlist_index: Option<usize>,
+        source_opt: Option<&str>,
+        thumb_opt: Option<&str>,
+        bitrate_opt: Option<u32>,
+        codec_opt: Option<&str>,
+        force_live: bool,
+    ) -> Value {
         let url = normalize_url(url);
         let key_id = track_id
             .filter(|s| !s.is_empty())
             .map(|s| s.to_string())
             .unwrap_or_else(|| extract_cache_key(&url));
+
+        let inferred_source = source_opt
+            .filter(|s| !s.is_empty())
+            .map(|s| s.to_string())
+            .unwrap_or_else(|| {
+                if Path::new(&url).is_file() {
+                    "local".to_string()
+                } else {
+                    "youtube".to_string()
+                }
+            });
 
         let play_id = {
             let mut st = self.state.lock().unwrap();
@@ -583,26 +715,42 @@ impl YouTubeAudioDaemon {
                     st.playlist_index = pidx as i64;
                     st.save_playlist();
                 }
-            } else if let Some(matched) = st
-                .playlist
-                .iter()
-                .position(|p| p.id == key_id || p.url == url)
-            {
-                if matched as i64 != st.playlist_index {
-                    st.playlist_index = matched as i64;
-                    st.save_playlist();
+            } else if inferred_source != "radio" {
+                if let Some(matched) = st
+                    .playlist
+                    .iter()
+                    .position(|p| p.id == key_id || p.url == url)
+                {
+                    if matched as i64 != st.playlist_index {
+                        st.playlist_index = matched as i64;
+                        st.save_playlist();
+                    }
                 }
             }
 
             if !reuse_stream {
-                st.is_live = false;
-                st.duration = duration.unwrap_or(0.0).max(0.0);
+                st.is_live = force_live || inferred_source == "radio";
+                st.duration = if st.is_live {
+                    0.0
+                } else {
+                    duration.unwrap_or(0.0).max(0.0)
+                };
                 let url_changed = st
                     .track
                     .as_ref()
                     .map(|t| t.url != url)
                     .unwrap_or(true);
                 if title.is_some() || url_changed {
+                    let thumb = thumb_opt
+                        .filter(|s| !s.is_empty())
+                        .map(|s| s.to_string())
+                        .or_else(|| {
+                            if inferred_source == "youtube" {
+                                youtube_thumbnail(&key_id)
+                            } else {
+                                None
+                            }
+                        });
                     st.track = Some(TrackItem {
                         id: key_id,
                         title: title
@@ -611,10 +759,20 @@ impl YouTubeAudioDaemon {
                             .to_string(),
                         channel: channel
                             .filter(|s| !s.is_empty())
-                            .unwrap_or("YouTube")
+                            .unwrap_or(if inferred_source == "radio" {
+                                "Radio en vivo"
+                            } else if inferred_source == "local" {
+                                "Local"
+                            } else {
+                                "YouTube"
+                            })
                             .to_string(),
                         duration: st.duration,
                         url: url.clone(),
+                        thumbnail: thumb,
+                        source: inferred_source,
+                        bitrate: bitrate_opt,
+                        codec: codec_opt.map(|s| s.to_string()),
                     });
                 }
             }
@@ -662,6 +820,10 @@ impl YouTubeAudioDaemon {
                             channel: info.channel,
                             duration: st.duration,
                             url: info.webpage_url,
+                            thumbnail: info.thumbnail,
+                            source: "youtube".to_string(),
+                            bitrate: None,
+                            codec: None,
                         });
                         true
                     }
@@ -673,22 +835,122 @@ impl YouTubeAudioDaemon {
         });
     }
 
+    fn maybe_prefetch_next(self: &Arc<Self>, play_id: u64) {
+        let (next_item, quality) = {
+            let mut st = self.state.lock().unwrap();
+            if st.play_id != play_id || st.shuffle || st.playlist.is_empty() {
+                return;
+            }
+            let nxt_idx = st.playlist_index + 1;
+            let nxt = if nxt_idx >= 0 && (nxt_idx as usize) < st.playlist.len() {
+                st.playlist[nxt_idx as usize].clone()
+            } else if st.loop_mode && !st.playlist.is_empty() && st.playlist_index >= 0 {
+                st.playlist[0].clone()
+            } else {
+                return;
+            };
+            if nxt.source != "youtube" {
+                return;
+            }
+            let key = extract_cache_key(&nxt.url);
+            if find_downloaded_file_for_id(&key).is_some() {
+                return;
+            }
+            let cached = audio_cache_dir().join(format!("{}.audio", key));
+            if cached.is_file() && fs::metadata(&cached).map(|m| m.len() > 0).unwrap_or(false) {
+                return;
+            }
+            if !st.prefetching.insert(key) {
+                return;
+            }
+            (nxt, st.quality.clone())
+        };
+
+        let daemon = Arc::clone(self);
+        thread::spawn(move || {
+            let dir = audio_cache_dir();
+            let _ = fs::create_dir_all(&dir);
+            let key = extract_cache_key(&next_item.url);
+            let part = dir.join(format!("{}.pre.part", key));
+            let final_path = dir.join(format!("{}.audio", key));
+            let mut cmd = Command::new("yt-dlp");
+            cmd.env("PATH", enriched_path())
+                .args(["-q", "--no-warnings", "--no-playlist"]);
+            if quality == "fast" {
+                cmd.args([
+                    "--extractor-args",
+                    "youtube:player_client=android",
+                    "-f",
+                    "bestaudio/best",
+                ]);
+            } else {
+                cmd.args([
+                    "-f",
+                    "bestaudio[acodec=opus]/bestaudio[ext=webm]/bestaudio[ext=m4a]/bestaudio/best",
+                ]);
+            }
+            cmd.args(["-o", &part.to_string_lossy(), &next_item.url]);
+            let ok = cmd.status().map(|s| s.success()).unwrap_or(false);
+            if ok
+                && part.is_file()
+                && fs::metadata(&part).map(|m| m.len() > 0 && m.len() <= MAX_CACHE_BYTES as u64).unwrap_or(false)
+            {
+                if fs::rename(&part, &final_path).is_ok() {
+                    prune_audio_cache();
+                } else {
+                    let _ = fs::remove_file(&part);
+                }
+            } else {
+                let _ = fs::remove_file(&part);
+            }
+            daemon.state.lock().unwrap().prefetching.remove(&key);
+        });
+    }
+
     fn playback_worker(self: &Arc<Self>, play_id: u64, url: String, start_pos: f64, ctrl: Arc<PlayControl>) {
         let mut cache_part: Option<PathBuf> = None;
         let mut should_auto_advance = false;
         let path_env = enriched_path();
 
-        let _ = fs::create_dir_all(AUDIO_CACHE_DIR);
-        let cache_key = extract_cache_key(&url);
-        let cache_file = PathBuf::from(AUDIO_CACHE_DIR).join(format!("{}.audio", cache_key));
-        let use_cache = cache_file.is_file()
-            && fs::metadata(&cache_file).map(|m| m.len() > 0).unwrap_or(false);
+        let cache_dir_path = audio_cache_dir();
+        let _ = fs::create_dir_all(&cache_dir_path);
 
-        let (is_live, need_meta) = {
+        let (is_live, need_meta, source, quality, track_id) = {
             let st = self.state.lock().unwrap();
             let title = st.track.as_ref().map(|t| t.title.as_str()).unwrap_or("");
-            (st.is_live, title.is_empty() || title == "Cargando…")
+            let src = st
+                .track
+                .as_ref()
+                .map(|t| t.source.clone())
+                .unwrap_or_else(|| "youtube".to_string());
+            let tid = st
+                .track
+                .as_ref()
+                .map(|t| t.id.clone())
+                .unwrap_or_else(|| extract_cache_key(&url));
+            (
+                st.is_live,
+                src == "youtube" && (title.is_empty() || title == "Cargando…"),
+                src,
+                st.quality.clone(),
+                tid,
+            )
         };
+
+        let cache_key = extract_cache_key(&url);
+        let cache_file = cache_dir_path.join(format!("{}.audio", cache_key));
+        let local_override = if source == "local" || Path::new(&url).is_file() {
+            Some(PathBuf::from(&url))
+        } else if source == "youtube" {
+            find_downloaded_file_for_id(&track_id).or_else(|| find_downloaded_file_for_id(&cache_key))
+        } else {
+            None
+        };
+        let is_radio = source == "radio";
+        let use_cache = !is_radio
+            && local_override.is_none()
+            && cache_file.is_file()
+            && fs::metadata(&cache_file).map(|m| m.len() > 0).unwrap_or(false);
 
         if need_meta {
             self.spawn_metadata_fetch(play_id, url.clone(), Arc::clone(&ctrl));
@@ -705,7 +967,77 @@ impl YouTubeAudioDaemon {
         let mut yt_stderr_tail: Arc<Mutex<String>> = Arc::new(Mutex::new(String::new()));
         let mut ff_stderr_tail: Arc<Mutex<String>> = Arc::new(Mutex::new(String::new()));
 
-        if use_cache {
+        if let Some(ref local_path) = local_override {
+            // Instant local playback (~/Music downloaded file)
+            let mut ff_args = vec!["-hide_banner".to_string(), "-loglevel".into(), "error".into()];
+            if start_pos > 0.0 && !is_live {
+                ff_args.push("-ss".into());
+                ff_args.push(format!("{:.2}", start_pos));
+            }
+            ff_args.extend([
+                "-i".into(),
+                local_path.to_string_lossy().into_owned(),
+                "-vn".into(),
+                "-f".into(),
+                "s16le".into(),
+                "-ac".into(),
+                CHANNELS.to_string(),
+                "-ar".into(),
+                SAMPLE_RATE.to_string(),
+                "pipe:1".into(),
+            ]);
+            ffmpeg_child = Command::new("ffmpeg")
+                .env("PATH", &path_env)
+                .args(&ff_args)
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .ok();
+            if let Some(ref mut fp) = ffmpeg_child {
+                ff_stderr_tail = spawn_stderr_drainer(fp.stderr.take());
+            }
+        } else if is_radio {
+            // Direct low-latency live radio stream (bypasses yt-dlp completely)
+            let ff_args = vec![
+                "-hide_banner".to_string(),
+                "-loglevel".into(),
+                "error".into(),
+                "-reconnect".into(),
+                "1".into(),
+                "-reconnect_streamed".into(),
+                "1".into(),
+                "-reconnect_delay_max".into(),
+                "3".into(),
+                "-probesize".into(),
+                "32768".into(),
+                "-analyzeduration".into(),
+                "250000".into(),
+                "-user_agent".into(),
+                "SequoiaRadio/1.0".into(),
+                "-i".into(),
+                url.clone(),
+                "-vn".into(),
+                "-f".into(),
+                "s16le".into(),
+                "-ac".into(),
+                CHANNELS.to_string(),
+                "-ar".into(),
+                SAMPLE_RATE.to_string(),
+                "pipe:1".into(),
+            ];
+            ffmpeg_child = Command::new("ffmpeg")
+                .env("PATH", &path_env)
+                .args(&ff_args)
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .ok();
+            if let Some(ref mut fp) = ffmpeg_child {
+                ff_stderr_tail = spawn_stderr_drainer(fp.stderr.take());
+            }
+        } else if use_cache {
             let mut ff_args = vec!["-hide_banner".to_string(), "-loglevel".into(), "error".into()];
             if start_pos > 0.0 && !is_live {
                 ff_args.push("-ss".into());
@@ -735,18 +1067,25 @@ impl YouTubeAudioDaemon {
                 ff_stderr_tail = spawn_stderr_drainer(fp.stderr.take());
             }
         } else {
-            let yt = Command::new("yt-dlp")
+            let mut yt_cmd = Command::new("yt-dlp");
+            yt_cmd
                 .env("PATH", &path_env)
-                .args([
-                    "-q",
-                    "--no-warnings",
-                    "--no-playlist",
+                .args(["-q", "--no-warnings", "--no-playlist"]);
+            if quality == "fast" {
+                yt_cmd.args([
+                    "--extractor-args",
+                    "youtube:player_client=android",
                     "-f",
-                    "bestaudio[ext=m4a]/bestaudio[ext=webm]/bestaudio/best",
-                    "-o",
-                    "-",
-                    &url,
-                ])
+                    "bestaudio/best",
+                ]);
+            } else {
+                yt_cmd.args([
+                    "-f",
+                    "bestaudio[acodec=opus]/bestaudio[ext=webm]/bestaudio[ext=m4a]/bestaudio/best",
+                ]);
+            }
+            let yt = yt_cmd
+                .args(["-o", "-", &url])
                 .stdin(Stdio::null())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
@@ -756,6 +1095,10 @@ impl YouTubeAudioDaemon {
                 "-hide_banner".to_string(),
                 "-loglevel".into(),
                 "error".into(),
+                "-probesize".into(),
+                "32768".into(),
+                "-analyzeduration".into(),
+                "150000".into(),
                 "-i".into(),
                 "pipe:0".into(),
             ];
@@ -799,7 +1142,7 @@ impl YouTubeAudioDaemon {
             ff_stderr_tail = spawn_stderr_drainer(ff_p.stderr.take());
 
             if !is_live {
-                let part = PathBuf::from(AUDIO_CACHE_DIR)
+                let part = cache_dir_path
                     .join(format!("{}.{}.part", cache_key, play_id));
                 cache_part = Some(part.clone());
 
@@ -1128,6 +1471,9 @@ impl YouTubeAudioDaemon {
                     }
                 }
                 self.broadcast_state();
+                if !is_radio {
+                    self.maybe_prefetch_next(play_id);
+                }
             }
 
             let vol = self.state.lock().unwrap().volume;
@@ -1544,7 +1890,7 @@ impl YouTubeAudioDaemon {
             st.save_playlist();
             st.playlist[index as usize].clone()
         };
-        self.play(
+        self.play_full(
             &item.url,
             Some(&item.title),
             Some(&item.channel),
@@ -1553,6 +1899,11 @@ impl YouTubeAudioDaemon {
             false,
             Some(&item.id),
             Some(index as usize),
+            Some(&item.source),
+            item.thumbnail.as_deref(),
+            item.bitrate,
+            item.codec.as_deref(),
+            false,
         )
     }
 
@@ -1588,7 +1939,7 @@ impl YouTubeAudioDaemon {
             st.save_playlist();
             (st.playlist[nxt].clone(), nxt)
         };
-        self.play(
+        self.play_full(
             &item.url,
             Some(&item.title),
             Some(&item.channel),
@@ -1597,7 +1948,260 @@ impl YouTubeAudioDaemon {
             false,
             Some(&item.id),
             Some(nxt),
+            Some(&item.source),
+            item.thumbnail.as_deref(),
+            item.bitrate,
+            item.codec.as_deref(),
+            false,
         )
+    }
+
+    fn search_radio(self: &Arc<Self>, query: &str, mode: Option<&str>) -> Value {
+        {
+            let mut st = self.state.lock().unwrap();
+            st.radio_searching = true;
+            st.radio_query = query.to_string();
+            st.error = None;
+        }
+        self.broadcast_state();
+
+        match search_radio_stations(query, mode) {
+            Ok(stations) => {
+                {
+                    let mut st = self.state.lock().unwrap();
+                    st.radio_searching = false;
+                    st.radio_stations = stations.clone();
+                    st.radio_seq += 1;
+                    st.error = None;
+                }
+                self.broadcast_state();
+                json!({"mode": "radio", "stations": stations, "state": self.snapshot()})
+            }
+            Err(e) => {
+                let msg: String = e.chars().take(140).collect();
+                {
+                    let mut st = self.state.lock().unwrap();
+                    st.radio_searching = false;
+                    st.error = Some(msg.clone());
+                }
+                self.broadcast_state();
+                json!({"mode": "error", "error": msg, "state": self.snapshot()})
+            }
+        }
+    }
+
+    fn play_radio(self: &Arc<Self>, body: &Value) -> Value {
+        let url = body
+            .get("url")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim();
+        if url.is_empty() {
+            return self.snapshot();
+        }
+        let name = body
+            .get("name")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            .unwrap_or("Radio en vivo");
+        let id = body
+            .get("id")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            .map(|s| s.to_string())
+            .unwrap_or_else(|| extract_cache_key(url));
+        let country = body.get("country").and_then(|v| v.as_str()).unwrap_or("");
+        let tags = body.get("tags").and_then(|v| v.as_str()).unwrap_or("");
+        let channel = match (country.is_empty(), tags.is_empty()) {
+            (false, false) => format!("{} · {}", country, tags),
+            (false, true) => country.to_string(),
+            (true, false) => tags.to_string(),
+            _ => "Radio en vivo".to_string(),
+        };
+        let bitrate = body.get("bitrate").and_then(|v| v.as_u64()).map(|b| b as u32);
+        let codec = body.get("codec").and_then(|v| v.as_str()).filter(|s| !s.is_empty());
+        let favicon = body
+            .get("favicon")
+            .and_then(|v| v.as_str())
+            .filter(|s| s.starts_with("http"));
+
+        self.play_full(
+            url,
+            Some(name),
+            Some(&channel),
+            Some(0.0),
+            0.0,
+            false,
+            Some(&id),
+            None,
+            Some("radio"),
+            favicon,
+            bitrate,
+            codec,
+            true,
+        )
+    }
+
+    fn toggle_radio_favorite(&self, body: &Value) -> Value {
+        let Ok(station) = serde_json::from_value::<RadioStation>(body.clone()) else {
+            return self.snapshot();
+        };
+        if station.url.trim().is_empty() {
+            return self.snapshot();
+        }
+        {
+            let mut st = self.state.lock().unwrap();
+            if let Some(pos) = st
+                .radio_favorites
+                .iter()
+                .position(|s| s.id == station.id || s.url == station.url)
+            {
+                st.radio_favorites.remove(pos);
+            } else {
+                st.radio_favorites.push(station);
+            }
+            st.save_playlist();
+        }
+        self.broadcast_state();
+        self.snapshot()
+    }
+
+    fn start_download(self: &Arc<Self>, body: &Value) -> Value {
+        let url = body
+            .get("url")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        if url.is_empty() || !url.starts_with("http") {
+            return json!({"ok": false, "error": "URL inválida", "state": self.snapshot()});
+        }
+        let id = body
+            .get("id")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            .map(|s| s.to_string())
+            .unwrap_or_else(|| extract_cache_key(&url));
+        let title = body
+            .get("title")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            .unwrap_or("Pista")
+            .to_string();
+
+        {
+            let mut st = self.state.lock().unwrap();
+            if let Some(existing) = st.downloads.get(&id) {
+                if existing.get("status").and_then(|v| v.as_str()) == Some("downloading") {
+                    return json!({"ok": true, "status": "downloading", "state": st.snapshot_json()});
+                }
+            }
+            st.downloads.insert(
+                id.clone(),
+                json!({"status": "downloading", "title": title}),
+            );
+        }
+        self.broadcast_state();
+
+        let daemon = Arc::clone(self);
+        thread::spawn(move || {
+            match download_track_to_music(&url, &id) {
+                Ok(path) => {
+                    let lib = scan_music_library();
+                    {
+                        let mut st = daemon.state.lock().unwrap();
+                        st.downloads.insert(
+                            id.clone(),
+                            json!({
+                                "status": "done",
+                                "title": title,
+                                "path": path.to_string_lossy(),
+                            }),
+                        );
+                        st.library = lib;
+                    }
+                    notify_macos("Sequoia Music", &format!("Descargada en ~/Music: {}", title));
+                    daemon.broadcast_state();
+                }
+                Err(e) => {
+                    let msg: String = e.chars().take(140).collect();
+                    {
+                        let mut st = daemon.state.lock().unwrap();
+                        st.downloads.insert(
+                            id.clone(),
+                            json!({
+                                "status": "error",
+                                "title": title,
+                                "error": msg,
+                            }),
+                        );
+                    }
+                    daemon.broadcast_state();
+                }
+            }
+        });
+
+        json!({"ok": true, "status": "downloading", "state": self.snapshot()})
+    }
+
+    fn refresh_library(&self) -> Value {
+        let lib = scan_music_library();
+        {
+            let mut st = self.state.lock().unwrap();
+            st.library = lib.clone();
+        }
+        self.broadcast_state();
+        json!({
+            "music_dir": yt::music_dir().to_string_lossy(),
+            "library": lib,
+        })
+    }
+
+    fn play_local(self: &Arc<Self>, path_str: &str, title_opt: Option<&str>) -> Value {
+        let p = Path::new(path_str);
+        if !p.is_file() || !is_local_audio_path(p) {
+            return json!({"ok": false, "error": "Archivo de audio no válido", "state": self.snapshot()});
+        }
+        let stem = p
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("Audio local");
+        let title = title_opt
+            .filter(|s| !s.is_empty())
+            .unwrap_or(stem);
+        let ext = p
+            .extension()
+            .and_then(|s| s.to_str())
+            .map(|s| s.to_uppercase())
+            .unwrap_or_else(|| "LOCAL".into());
+        let id = extract_cache_key(path_str);
+        self.play_full(
+            path_str,
+            Some(title),
+            Some("~/Music"),
+            Some(0.0),
+            0.0,
+            false,
+            Some(&id),
+            None,
+            Some("local"),
+            None,
+            None,
+            Some(&ext),
+            false,
+        )
+    }
+
+    fn update_settings(&self, body: &Value) -> Value {
+        if let Some(q) = body.get("quality").and_then(|v| v.as_str()) {
+            if q == "hifi" || q == "fast" {
+                let mut st = self.state.lock().unwrap();
+                st.quality = q.to_string();
+                st.save_playlist();
+            }
+        }
+        self.broadcast_state();
+        self.snapshot()
     }
 
     fn prev_track(self: &Arc<Self>) -> Value {
@@ -1693,6 +2297,25 @@ fn handle_client(mut stream: TcpStream, daemon: Arc<YouTubeAudioDaemon>) {
             "/api/state" => {
                 write_json(&mut stream, 200, "OK", &daemon.snapshot());
             }
+            "/api/radio/stations" => {
+                let (stations, favorites) = {
+                    let st = daemon.state.lock().unwrap();
+                    (st.radio_stations.clone(), st.radio_favorites.clone())
+                };
+                write_json(
+                    &mut stream,
+                    200,
+                    "OK",
+                    &json!({
+                        "curated": curated_radio_stations(),
+                        "stations": stations,
+                        "favorites": favorites,
+                    }),
+                );
+            }
+            "/api/library" => {
+                write_json(&mut stream, 200, "OK", &daemon.refresh_library());
+            }
             "/api/events" => {
                 let _ = stream.set_read_timeout(None);
                 let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
@@ -1752,7 +2375,7 @@ fn handle_client(mut stream: TcpStream, daemon: Arc<YouTubeAudioDaemon>) {
                     );
                     return;
                 }
-                let state = daemon.play(
+                let state = daemon.play_full(
                     url,
                     body.get("title").and_then(|v| v.as_str()),
                     body.get("channel").and_then(|v| v.as_str()),
@@ -1761,6 +2384,11 @@ fn handle_client(mut stream: TcpStream, daemon: Arc<YouTubeAudioDaemon>) {
                     false,
                     body.get("id").and_then(|v| v.as_str()),
                     None,
+                    body.get("source").and_then(|v| v.as_str()),
+                    body.get("thumbnail").and_then(|v| v.as_str()),
+                    body.get("bitrate").and_then(|v| v.as_u64()).map(|b| b as u32),
+                    body.get("codec").and_then(|v| v.as_str()),
+                    false,
                 );
                 write_json(&mut stream, 200, "OK", &state);
             }
@@ -1815,6 +2443,26 @@ fn handle_client(mut stream: TcpStream, daemon: Arc<YouTubeAudioDaemon>) {
             }
             "/api/next" => write_json(&mut stream, 200, "OK", &daemon.next_track(false)),
             "/api/prev" => write_json(&mut stream, 200, "OK", &daemon.prev_track()),
+            "/api/radio/search" => {
+                let q = body.get("query").and_then(|v| v.as_str()).unwrap_or("");
+                let mode = body.get("mode").and_then(|v| v.as_str());
+                write_json(&mut stream, 200, "OK", &daemon.search_radio(q, mode));
+            }
+            "/api/radio/play" => write_json(&mut stream, 200, "OK", &daemon.play_radio(&body)),
+            "/api/radio/favorite" => {
+                write_json(&mut stream, 200, "OK", &daemon.toggle_radio_favorite(&body))
+            }
+            "/api/download" => write_json(&mut stream, 200, "OK", &daemon.start_download(&body)),
+            "/api/play-local" => {
+                let p = body
+                    .get("path")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .trim();
+                let title = body.get("title").and_then(|v| v.as_str());
+                write_json(&mut stream, 200, "OK", &daemon.play_local(p, title));
+            }
+            "/api/settings" => write_json(&mut stream, 200, "OK", &daemon.update_settings(&body)),
             _ => write_json(&mut stream, 404, "Not Found", &json!({"error": "Not found"})),
         }
         return;

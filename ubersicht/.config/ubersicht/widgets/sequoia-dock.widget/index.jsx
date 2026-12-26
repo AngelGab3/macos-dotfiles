@@ -7,10 +7,34 @@ export const refreshFrequency = 5000;
 export const command =
   'PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:$HOME/.local/bin:$PATH" "$HOME/Scripts/bin/sequoia-fetch" dock';
 
+export const updateState = (event, previousState) => {
+  if (event.type === 'SEQUOIA/DATA') {
+    return { ...previousState, output: event.output, error: undefined };
+  }
+  if (event.error) {
+    return { ...previousState, error: event.error };
+  }
+  if (typeof event.output === 'string') {
+    return { ...previousState, output: event.output, error: undefined };
+  }
+  return previousState;
+};
+
 const ACTION = '"$HOME/Scripts/widgets/actions.sh"';
 
-const execAction = (args) => {
-  run(`PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:$HOME/.local/bin:$PATH" ${ACTION} ${args}`);
+const execAction = (args, dispatch, shouldRefetch = false) => {
+  const p = run(
+    `PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:$HOME/.local/bin:$PATH" SEQUOIA_NO_REFRESH=1 ${ACTION} ${args}`
+  );
+  if (shouldRefetch && typeof dispatch === 'function') {
+    p.then(() => run(command))
+      .then((out) => {
+        if (typeof out === 'string' && out.trim()) {
+          dispatch({ type: 'SEQUOIA/DATA', output: out });
+        }
+      })
+      .catch(() => {});
+  }
 };
 
 const sq = (s) => `'${String(s || '').replace(/'/g, "'\\''")}'`;
@@ -1530,7 +1554,7 @@ const LockIcon = ({ size = 12, className = 'lock-icon' }) => (
   </svg>
 );
 
-const AudioDockItem = ({ audio, popStyle, fgColor }) => {
+const AudioDockItem = ({ audio, popStyle, fgColor, dispatch }) => {
   const safeAudio = audio || {};
   const eqData = safeAudio.eq || {};
   const btDevices = Array.isArray(safeAudio.bt_devices) ? safeAudio.bt_devices : [];
@@ -1653,7 +1677,7 @@ const AudioDockItem = ({ audio, popStyle, fgColor }) => {
     else nextBands = (EQ_PRESET_VALUES[name] || EQ_PRESET_VALUES.Standard).slice();
     setPreset(name);
     setBands(nextBands);
-    execAction(`audio-eq-preset ${sq(name)}`);
+    execAction(`audio-eq-preset ${sq(name)}`, dispatch, true);
   };
 
   const btConnected = btDevices.some((d) => d.connected);
@@ -1695,7 +1719,7 @@ const AudioDockItem = ({ audio, popStyle, fgColor }) => {
               <button
                 className="ghost ghost-icon"
                 title="Actualizar dispositivos de audio"
-                onClick={() => execAction('force-refresh audio')}
+                onClick={() => execAction('force-refresh audio', dispatch, true)}
               >
                 ↻
               </button>
@@ -1712,7 +1736,7 @@ const AudioDockItem = ({ audio, popStyle, fgColor }) => {
                       key={d.address}
                       className={`audio-row ${isOut ? 'audio-row-active' : ''}`}
                       title="Clic para usar como salida de audio"
-                      onClick={() => execAction(`audio-set-output ${sq(d.name)}`)}
+                      onClick={() => execAction(`audio-set-output ${sq(d.name)}`, dispatch, true)}
                     >
                       <div className="audio-row-left">
                         <span className="dot dot-live" />
@@ -1727,7 +1751,7 @@ const AudioDockItem = ({ audio, popStyle, fgColor }) => {
                           title="Desconectar Bluetooth"
                           onClick={(e) => {
                             e.stopPropagation();
-                            execAction(`audio-bt-disconnect ${sq(d.address)}`);
+                            execAction(`audio-bt-disconnect ${sq(d.address)}`, dispatch, true);
                           }}
                         >
                           Desconectar
@@ -1744,7 +1768,7 @@ const AudioDockItem = ({ audio, popStyle, fgColor }) => {
                       key={outName}
                       className={`audio-row ${isOut ? 'audio-row-active' : ''}`}
                       title="Clic para usar como salida de audio"
-                      onClick={() => execAction(`audio-set-output ${sq(outName)}`)}
+                      onClick={() => execAction(`audio-set-output ${sq(outName)}`, dispatch, true)}
                     >
                       <div className="audio-row-left">
                         <span className={`dot ${isOut ? 'dot-live' : ''}`} />
@@ -1761,7 +1785,7 @@ const AudioDockItem = ({ audio, popStyle, fgColor }) => {
                   <div
                     key={d.address}
                     className="audio-row"
-                    onClick={() => execAction(`audio-bt-connect ${sq(d.address)} ${sq(d.name)}`)}
+                    onClick={() => execAction(`audio-bt-connect ${sq(d.address)} ${sq(d.name)}`, dispatch, true)}
                   >
                     <div className="audio-row-left">
                       <span className="dot" />
@@ -1773,7 +1797,7 @@ const AudioDockItem = ({ audio, popStyle, fgColor }) => {
                         title="Conectar dispositivo Bluetooth"
                         onClick={(e) => {
                           e.stopPropagation();
-                          execAction(`audio-bt-connect ${sq(d.address)} ${sq(d.name)}`);
+                          execAction(`audio-bt-connect ${sq(d.address)} ${sq(d.name)}`, dispatch, true);
                         }}
                       >
                         Conectar
@@ -1790,7 +1814,7 @@ const AudioDockItem = ({ audio, popStyle, fgColor }) => {
                 <button
                   className={`audio-mini-btn ${micLocked ? 'audio-mini-btn-dark' : ''}`}
                   title="Fijar micrófono interno para evitar caída a 16 kHz en Bluetooth"
-                  onClick={() => execAction('audio-toggle-mic')}
+                  onClick={() => execAction('audio-toggle-mic', dispatch, true)}
                 >
                   {micLocked ? 'Fijo' : 'Auto'}
                 </button>
@@ -1804,7 +1828,7 @@ const AudioDockItem = ({ audio, popStyle, fgColor }) => {
                   {finding ? (
                     <button
                       className="audio-mini-btn audio-mini-btn-dark"
-                      onClick={() => execAction('audio-find-buds stop')}
+                      onClick={() => execAction('audio-find-buds stop', dispatch, true)}
                     >
                       Detener ({finding === 'left' ? 'Izq' : finding === 'right' ? 'Der' : 'Ambos'})
                     </button>
@@ -1813,21 +1837,21 @@ const AudioDockItem = ({ audio, popStyle, fgColor }) => {
                       <button
                         className="audio-mini-btn"
                         title="Emitir tono solo en auricular izquierdo"
-                        onClick={() => execAction('audio-find-buds left')}
+                        onClick={() => execAction('audio-find-buds left', dispatch, true)}
                       >
                         Izq
                       </button>
                       <button
                         className="audio-mini-btn"
                         title="Emitir tono solo en auricular derecho"
-                        onClick={() => execAction('audio-find-buds right')}
+                        onClick={() => execAction('audio-find-buds right', dispatch, true)}
                       >
                         Der
                       </button>
                       <button
                         className="audio-mini-btn"
                         title="Emitir tono en ambos auriculares"
-                        onClick={() => execAction('audio-find-buds both')}
+                        onClick={() => execAction('audio-find-buds both', dispatch, true)}
                       >
                         Ambos
                       </button>
@@ -1847,7 +1871,7 @@ const AudioDockItem = ({ audio, popStyle, fgColor }) => {
                     <button
                       className={`audio-mini-btn ${eqRunning ? 'audio-mini-btn-dark' : ''}`}
                       title="Activar/desactivar ecualizador global vía BlackHole 2ch"
-                      onClick={() => execAction('audio-eq-toggle')}
+                      onClick={() => execAction('audio-eq-toggle', dispatch, true)}
                     >
                       EQ Global: {eqRunning ? 'ON' : 'OFF'}
                     </button>
@@ -1972,7 +1996,7 @@ const AudioDockItem = ({ audio, popStyle, fgColor }) => {
   );
 };
 
-export const render = ({ output, error }) => {
+export const render = ({ output, error, dispatch }) => {
   if (error) {
     return (
       <div className="dock-bar">
@@ -2103,20 +2127,20 @@ export const render = ({ output, error }) => {
 
             <div className="controls">
               <div className="btn-group">
-                <button className="pill-primary" onClick={() => execAction('pomo-toggle')}>
+                <button className="pill-primary" onClick={() => execAction('pomo-toggle', dispatch, true)}>
                   {pomo.running ? '⏸ Pausar' : '▶ Iniciar'}
                 </button>
                 <button
                   className="ghost ghost-icon"
                   title="Siguiente fase"
-                  onClick={() => execAction('pomo-skip')}
+                  onClick={() => execAction('pomo-skip', dispatch, true)}
                 >
                   ⏭
                 </button>
                 <button
                   className="ghost ghost-icon"
                   title="Reiniciar"
-                  onClick={() => execAction('pomo-reset')}
+                  onClick={() => execAction('pomo-reset', dispatch, true)}
                 >
                   ↺
                 </button>
@@ -2125,7 +2149,7 @@ export const render = ({ output, error }) => {
                 <button
                   className={`ghost ${pomo.reading_mode ? 'ghost-active' : ''}`}
                   title="Alternar escala de grises"
-                  onClick={() => execAction('toggle-reading')}
+                  onClick={() => execAction('toggle-reading', dispatch, true)}
                 >
                   E-Ink
                 </button>
@@ -2154,7 +2178,7 @@ export const render = ({ output, error }) => {
                   className={`ghost ${lock.link_pomodoro ? 'ghost-active' : ''}`}
                   style={{ fontSize: 10, padding: '3px 7px' }}
                   title="Activar automáticamente en sesiones de Pomodoro"
-                  onClick={() => execAction('lock-link-toggle')}
+                  onClick={() => execAction('lock-link-toggle', dispatch, true)}
                 >
                   Pomo
                 </button>
@@ -2162,7 +2186,7 @@ export const render = ({ output, error }) => {
                   className={`ghost ${lock.manual_lock ? 'ghost-active' : ''}`}
                   style={{ fontSize: 10, padding: '3px 7px' }}
                   title="Modo Lock manual en Chrome (Alt+B)"
-                  onClick={() => execAction('lock-toggle')}
+                  onClick={() => execAction('lock-toggle', dispatch, true)}
                 >
                   {lock.manual_lock ? 'ON' : 'OFF'}
                 </button>
@@ -2199,7 +2223,7 @@ export const render = ({ output, error }) => {
                 <button
                   className="ghost ghost-icon"
                   title="Actualizar calendario y tareas"
-                  onClick={() => execAction('force-refresh calendar')}
+                  onClick={() => execAction('force-refresh calendar', dispatch, true)}
                 >
                   ↻
                 </button>
@@ -2286,7 +2310,7 @@ export const render = ({ output, error }) => {
                 <button
                   className="ghost ghost-icon"
                   title="Actualizar Geometry & Physics"
-                  onClick={() => execAction('force-refresh geometry')}
+                  onClick={() => execAction('force-refresh geometry', dispatch, true)}
                 >
                   ↻
                 </button>
@@ -2367,7 +2391,7 @@ export const render = ({ output, error }) => {
                 <button
                   className="ghost ghost-icon"
                   title="Actualizar Kandly"
-                  onClick={() => execAction('force-refresh kandly')}
+                  onClick={() => execAction('force-refresh kandly', dispatch, true)}
                 >
                   ↻
                 </button>
@@ -2433,7 +2457,7 @@ export const render = ({ output, error }) => {
                     </span>
                     <button
                       className="ghost"
-                      onClick={() => execAction('kandly-unload-models')}
+                      onClick={() => execAction('kandly-unload-models', dispatch, true)}
                     >
                       Liberar RAM
                     </button>
@@ -2488,7 +2512,7 @@ export const render = ({ output, error }) => {
                 <div className="btn-group">
                   <button
                     className="pill-primary pill-compact"
-                    onClick={() => execAction('kandly-start-server')}
+                    onClick={() => execAction('kandly-start-server', dispatch, true)}
                   >
                     Iniciar daemon
                   </button>
@@ -2540,7 +2564,7 @@ export const render = ({ output, error }) => {
               <button
                 className="ghost ghost-icon"
                 title="Actualizar GitHub y repos"
-                onClick={() => execAction('force-refresh github')}
+                onClick={() => execAction('force-refresh github', dispatch, true)}
               >
                 ↻
               </button>
@@ -2619,7 +2643,7 @@ export const render = ({ output, error }) => {
       </div>
 
       {/* 5. AUDIO (Bluetooth + Global EQ) */}
-      <AudioDockItem audio={data.audio} popStyle={popStyle} fgColor="#f4f5f8" />
+      <AudioDockItem audio={data.audio} popStyle={popStyle} fgColor="#f4f5f8" dispatch={dispatch} />
 
       {/* 6. DISPOSITIVOS Y SISTEMA */}
       <div className="dock-item">
@@ -2630,7 +2654,7 @@ export const render = ({ output, error }) => {
               <button
                 className="ghost ghost-icon"
                 title="Actualizar dispositivos"
-                onClick={() => execAction('force-refresh hardware')}
+                onClick={() => execAction('force-refresh hardware', dispatch, true)}
               >
                 ↻
               </button>
@@ -2671,7 +2695,7 @@ export const render = ({ output, error }) => {
                     <button
                       className="net-test-btn"
                       title="Medir velocidad real (networkQuality)"
-                      onClick={() => execAction('net-speedtest')}
+                      onClick={() => execAction('net-speedtest', dispatch, true)}
                     >
                       Test
                     </button>

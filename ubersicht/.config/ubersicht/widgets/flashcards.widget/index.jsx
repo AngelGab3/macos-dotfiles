@@ -5,10 +5,34 @@ export const refreshFrequency = 15000;
 export const command =
   'PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:$HOME/.local/bin:$PATH" "$HOME/Scripts/bin/sequoia-fetch" flashcards';
 
+export const updateState = (event, previousState) => {
+  if (event.type === 'SEQUOIA/DATA') {
+    return { ...previousState, output: event.output, error: undefined };
+  }
+  if (event.error) {
+    return { ...previousState, error: event.error };
+  }
+  if (typeof event.output === 'string') {
+    return { ...previousState, output: event.output, error: undefined };
+  }
+  return previousState;
+};
+
 const ACTION = '"$HOME/Scripts/widgets/actions.sh"';
 
-const execAction = (args) => {
-  run(`PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:$HOME/.local/bin:$PATH" ${ACTION} ${args}`);
+const execAction = (args, dispatch, shouldRefetch = false) => {
+  const p = run(
+    `PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:$HOME/.local/bin:$PATH" SEQUOIA_NO_REFRESH=1 ${ACTION} ${args}`
+  );
+  if (shouldRefetch && typeof dispatch === 'function') {
+    p.then(() => run(command))
+      .then((out) => {
+        if (typeof out === 'string' && out.trim()) {
+          dispatch({ type: 'SEQUOIA/DATA', output: out });
+        }
+      })
+      .catch(() => {});
+  }
 };
 
 export const className = css`
@@ -339,7 +363,7 @@ const RATING_LABEL = {
   4: 'Fácil',
 };
 
-export const render = ({ output, error }) => {
+export const render = ({ output, error, dispatch }) => {
   if (error) {
     return (
       <div className="card">
@@ -395,7 +419,7 @@ export const render = ({ output, error }) => {
           <button
             className="ghost-icon reveal"
             title="Actualizar flashcards"
-            onClick={() => execAction('force-refresh flashcards')}
+            onClick={() => execAction('force-refresh flashcards', dispatch, true)}
           >
             ↻
           </button>
@@ -408,7 +432,7 @@ export const render = ({ output, error }) => {
           <div className="footer">
             <button
               className="pill-primary"
-              onClick={() => execAction('kandly-start-server')}
+              onClick={() => execAction('kandly-start-server', dispatch, true)}
             >
               Iniciar
             </button>
