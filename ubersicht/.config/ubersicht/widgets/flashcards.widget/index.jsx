@@ -3,7 +3,7 @@ import { css, run } from 'uebersicht';
 export const refreshFrequency = 15000;
 
 export const command =
-  'PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:$HOME/.local/bin:$PATH" /usr/bin/env python3 "$HOME/Scripts/widgets/fetch_flashcards.py"';
+  'PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:$HOME/.local/bin:$PATH" "$HOME/Scripts/bin/sequoia-fetch" flashcards';
 
 const ACTION = '"$HOME/Scripts/widgets/actions.sh"';
 

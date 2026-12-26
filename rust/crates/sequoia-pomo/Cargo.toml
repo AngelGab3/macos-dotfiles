@@ -1,0 +1,7 @@
+[package]
+name = "sequoia-pomo"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+sequoia-core = { path = "../sequoia-core" }

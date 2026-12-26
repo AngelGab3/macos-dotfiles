@@ -28,24 +28,18 @@ ensure_kandly_server() {
     return 1
 }
 
-pick_numpy_python() {
-    if [ -x "/opt/miniconda3/bin/python3" ]; then
-        echo "/opt/miniconda3/bin/python3"
-    elif [ -x "/usr/bin/python3" ]; then
-        echo "/usr/bin/python3"
-    else
-        command -v python3
-    fi
-}
+BIN_DIR="$HOME/Scripts/bin"
+FETCH_BIN="$BIN_DIR/sequoia-fetch"
+POMO_BIN="$BIN_DIR/sequoia-pomo"
+LOCK_BIN="$BIN_DIR/sequoia-lock"
+YT_BIN="$BIN_DIR/sequoia-yt"
 
 ensure_yt_daemon() {
     if curl -sf --max-time 0.4 "http://127.0.0.1:8767/health" >/dev/null 2>&1; then
         return 0
     fi
-    local py
-    py="$(pick_numpy_python)"
     PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:$HOME/.local/bin:$PATH" \
-        nohup "$py" "$HOME/Scripts/widgets/yt_daemon.py" >/dev/null 2>&1 &
+        nohup "$YT_BIN" >/dev/null 2>&1 &
     local i=0
     while [ "$i" -lt 25 ]; do
         if curl -sf --max-time 0.3 "http://127.0.0.1:8767/health" >/dev/null 2>&1; then
@@ -73,15 +67,15 @@ EOF
 
 case "$CMD" in
     pomo-toggle)
-        python3 "$HOME/Scripts/pomodoro.py" toggle >/dev/null 2>&1 || true
+        "$POMO_BIN" toggle >/dev/null 2>&1 || true
         refresh_ubersicht
         ;;
     pomo-skip)
-        python3 "$HOME/Scripts/pomodoro.py" skip >/dev/null 2>&1 || true
+        "$POMO_BIN" skip >/dev/null 2>&1 || true
         refresh_ubersicht
         ;;
     pomo-reset)
-        python3 "$HOME/Scripts/pomodoro.py" reset >/dev/null 2>&1 || true
+        "$POMO_BIN" reset >/dev/null 2>&1 || true
         refresh_ubersicht
         ;;
     toggle-reading)
@@ -89,11 +83,11 @@ case "$CMD" in
         refresh_ubersicht
         ;;
     lock-toggle)
-        python3 "$HOME/Scripts/social_lock.py" toggle >/dev/null 2>&1 || true
+        "$LOCK_BIN" toggle >/dev/null 2>&1 || true
         refresh_ubersicht
         ;;
     lock-link-toggle)
-        python3 "$HOME/Scripts/social_lock.py" toggle-link >/dev/null 2>&1 || true
+        "$LOCK_BIN" toggle-link >/dev/null 2>&1 || true
         refresh_ubersicht
         ;;
     open-notion-cal)
@@ -164,13 +158,13 @@ EOF
             MOD="$ARG1"
         fi
         if [ "$MOD" = "folders" ]; then
-            python3 "$HOME/Scripts/widgets/fetch_folders.py" --force >/dev/null 2>&1 || true
+            "$FETCH_BIN" folders --force >/dev/null 2>&1 || true
         elif [ "$MOD" = "flashcards" ]; then
-            python3 "$HOME/Scripts/widgets/fetch_flashcards.py" --force >/dev/null 2>&1 || true
+            "$FETCH_BIN" flashcards --force >/dev/null 2>&1 || true
         elif [ "$MOD" = "audio" ]; then
-            python3 "$HOME/Scripts/widgets/fetch_dock.py" --force audio >/dev/null 2>&1 || true
+            "$FETCH_BIN" dock --force audio >/dev/null 2>&1 || true
         else
-            python3 "$HOME/Scripts/widgets/fetch_dock.py" --force "$MOD" >/dev/null 2>&1 || true
+            "$FETCH_BIN" dock --force "$MOD" >/dev/null 2>&1 || true
         fi
         refresh_ubersicht
         ;;
@@ -197,13 +191,13 @@ EOF
             -H "Content-Type: application/json" \
             -d '{"slot":"all"}' >/dev/null 2>&1 || true
         osascript -e 'display notification "Micro-modelos locales descargados de RAM" with title "Kandly"' >/dev/null 2>&1 || true
-        python3 "$HOME/Scripts/widgets/fetch_dock.py" --force kandly >/dev/null 2>&1 || true
+        "$FETCH_BIN" dock --force kandly >/dev/null 2>&1 || true
         refresh_ubersicht
         ;;
     kandly-start-server)
         bash "$HOME/Documents/My_notes/studio_worker/scripts/install_server_autostart.sh" install 8765 >/dev/null 2>&1 || true
         sleep 1
-        python3 "$HOME/Scripts/widgets/fetch_dock.py" --force kandly >/dev/null 2>&1 || true
+        "$FETCH_BIN" dock --force kandly >/dev/null 2>&1 || true
         refresh_ubersicht
         ;;
     kandly-snip)
@@ -219,7 +213,7 @@ EOF
         ensure_kandly_server || true
         open "http://127.0.0.1:8765/"
         if [ "$WAS_OFFLINE" -eq 1 ]; then
-            (python3 "$HOME/Scripts/widgets/fetch_dock.py" --force kandly >/dev/null 2>&1 || true; refresh_ubersicht) &
+            ("$FETCH_BIN" dock --force kandly >/dev/null 2>&1 || true; refresh_ubersicht) &
         fi
         ;;
     kandly-show-qr)
@@ -256,22 +250,7 @@ EOF
     yt-search|yt-search-pick)
         ensure_yt_daemon || true
         pkill -f "yt_search_overlay" >/dev/null 2>&1 || true
-        COLORS="$(python3 - <<'PY'
-import json
-from pathlib import Path
-p = Path.home() / ".cache" / "wal" / "colors-ubersicht.json"
-bg, fg = "#edeef2", "#282930"
-if p.exists():
-    try:
-        d = json.loads(p.read_text(encoding="utf-8"))
-        bg = d.get("background") or bg
-        fg = d.get("foreground") or fg
-    except Exception:
-        pass
-print(bg)
-print(fg)
-PY
-)"
+        COLORS="$("$FETCH_BIN" theme-colors 2>/dev/null || printf '#edeef2\n#282930\n')"
         BG="$(printf '%s\n' "$COLORS" | sed -n '1p')"
         FG="$(printf '%s\n' "$COLORS" | sed -n '2p')"
         if [ -x "$HOME/Scripts/widgets/yt_search_overlay" ]; then
@@ -298,86 +277,15 @@ PY
             -H "Content-Type: application/json" -d '{}' >/dev/null 2>&1 || true
         ;;
     net-speedtest)
-        SHOULD_RUN="$(python3 - <<'PY'
-import json, time
-from pathlib import Path
-
-cache_dir = Path.home() / ".cache" / "sequoia-widgets"
-cache_dir.mkdir(parents=True, exist_ok=True)
-st_file = cache_dir / "speedtest.json"
-now = time.time()
-data = {}
-if st_file.exists():
-    try:
-        raw = json.loads(st_file.read_text(encoding="utf-8"))
-        if isinstance(raw, dict):
-            data = raw
-    except Exception:
-        data = {}
-
-if data.get("running") and (now - float(data.get("started_at", 0))) < 45:
-    print("0")
-    raise SystemExit(0)
-
-out = {
-    "running": True,
-    "started_at": now,
-}
-for k in ("dl_mbps", "ul_mbps", "rtt_ms", "updated_at"):
-    if k in data:
-        out[k] = data[k]
-st_file.write_text(json.dumps(out, ensure_ascii=False), encoding="utf-8")
-print("1")
-PY
-)"
+        SHOULD_RUN="$("$FETCH_BIN" speedtest-start 2>/dev/null || echo 0)"
         if [ "$SHOULD_RUN" != "1" ]; then
             exit 0
         fi
-        python3 "$HOME/Scripts/widgets/fetch_dock.py" --force hardware >/dev/null 2>&1 || true
+        "$FETCH_BIN" dock --force hardware >/dev/null 2>&1 || true
         refresh_ubersicht
         (
-            python3 - <<'PY' >/dev/null 2>&1 || true
-import datetime as dt, json, subprocess, time
-from pathlib import Path
-
-cache_dir = Path.home() / ".cache" / "sequoia-widgets"
-cache_dir.mkdir(parents=True, exist_ok=True)
-st_file = cache_dir / "speedtest.json"
-
-prev = {}
-if st_file.exists():
-    try:
-        raw = json.loads(st_file.read_text(encoding="utf-8"))
-        if isinstance(raw, dict):
-            prev = raw
-    except Exception:
-        prev = {}
-
-try:
-    proc = subprocess.run(
-        ["/usr/bin/networkQuality", "-c", "-M", "8"],
-        capture_output=True, text=True, timeout=20, check=False,
-    )
-    if proc.returncode != 0 or not proc.stdout.strip():
-        raise RuntimeError((proc.stderr or "networkQuality failed").strip()[:120])
-    res = json.loads(proc.stdout)
-    out = {
-        "running": False,
-        "dl_mbps": round(float(res.get("dl_throughput", 0)) / 1e6, 1),
-        "ul_mbps": round(float(res.get("ul_throughput", 0)) / 1e6, 1),
-        "rtt_ms": int(round(float(res.get("base_rtt", 0)))),
-        "updated_at": dt.datetime.now().strftime("%H:%M"),
-        "error": "",
-    }
-except Exception as exc:
-    out = dict(prev)
-    out["running"] = False
-    out["error"] = str(exc)[:120]
-    out["updated_at"] = dt.datetime.now().strftime("%H:%M")
-
-st_file.write_text(json.dumps(out, ensure_ascii=False), encoding="utf-8")
-PY
-            python3 "$HOME/Scripts/widgets/fetch_dock.py" --force hardware >/dev/null 2>&1 || true
+            "$FETCH_BIN" speedtest-run >/dev/null 2>&1 || true
+            "$FETCH_BIN" dock --force hardware >/dev/null 2>&1 || true
             osascript -e 'tell application id "tracesOf.Uebersicht" to refresh' >/dev/null 2>&1 || true
         ) >/dev/null 2>&1 &
         ;;
@@ -395,35 +303,10 @@ PY
                 i=$((i + 1))
             done
             if [ -n "$NAME" ]; then
-                TARGET_NAME="$NAME" python3 - <<'PY' >/dev/null 2>&1 || true
-import json, os, subprocess
-from pathlib import Path
-
-name = os.environ["TARGET_NAME"]
-cfg_file = Path.home() / ".config" / "sequoia-widgets" / "audio_eq.json"
-pid_file = Path.home() / ".cache" / "sequoia-widgets" / "audio_eq.pid"
-running = False
-if pid_file.exists():
-    try:
-        os.kill(int(pid_file.read_text().strip()), 0)
-        running = True
-    except Exception:
-        running = False
-
-if cfg_file.exists():
-    try:
-        cfg = json.loads(cfg_file.read_text(encoding="utf-8"))
-        cfg["target_output"] = name
-        cfg_file.write_text(json.dumps(cfg, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    except Exception:
-        pass
-
-if not running:
-    subprocess.run(["/opt/homebrew/bin/SwitchAudioSource", "-s", name, "-t", "output"], check=False)
-PY
+                "$FETCH_BIN" audio-set-target "$NAME" --if-exists >/dev/null 2>&1 || true
             fi
             rm -f "$HOME/.cache/sequoia-widgets/bt_devices.json" "$HOME/.cache/sequoia-widgets/audio.json"
-            python3 "$HOME/Scripts/widgets/fetch_dock.py" --force audio >/dev/null 2>&1 || true
+            "$FETCH_BIN" dock --force audio >/dev/null 2>&1 || true
             refresh_ubersicht
         fi
         ;;
@@ -433,191 +316,50 @@ PY
             /opt/homebrew/bin/blueutil --disconnect "$MAC" >/dev/null 2>&1 || true
             sleep 0.4
             rm -f "$HOME/.cache/sequoia-widgets/bt_devices.json" "$HOME/.cache/sequoia-widgets/audio.json"
-            python3 "$HOME/Scripts/widgets/fetch_dock.py" --force audio >/dev/null 2>&1 || true
+            "$FETCH_BIN" dock --force audio >/dev/null 2>&1 || true
             refresh_ubersicht
         fi
         ;;
     audio-set-output)
         NAME="${1:-}"
         if [ -n "$NAME" ]; then
-            TARGET_NAME="$NAME" python3 - <<'PY' >/dev/null 2>&1 || true
-import json, os, subprocess
-from pathlib import Path
-
-name = os.environ["TARGET_NAME"]
-cfg_file = Path.home() / ".config" / "sequoia-widgets" / "audio_eq.json"
-pid_file = Path.home() / ".cache" / "sequoia-widgets" / "audio_eq.pid"
-running = False
-if pid_file.exists():
-    try:
-        os.kill(int(pid_file.read_text().strip()), 0)
-        running = True
-    except Exception:
-        running = False
-
-cfg_file.parent.mkdir(parents=True, exist_ok=True)
-cfg = {}
-if cfg_file.exists():
-    try:
-        cfg = json.loads(cfg_file.read_text(encoding="utf-8"))
-    except Exception:
-        cfg = {}
-cfg["target_output"] = name
-cfg_file.write_text(json.dumps(cfg, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-
-if not running:
-    subprocess.run(["/opt/homebrew/bin/SwitchAudioSource", "-s", name, "-t", "output"], check=False)
-PY
+            "$FETCH_BIN" audio-set-target "$NAME" >/dev/null 2>&1 || true
             rm -f "$HOME/.cache/sequoia-widgets/audio.json"
-            python3 "$HOME/Scripts/widgets/fetch_dock.py" --force audio >/dev/null 2>&1 || true
+            "$FETCH_BIN" dock --force audio >/dev/null 2>&1 || true
             refresh_ubersicht
         fi
         ;;
     audio-toggle-mic)
-        python3 - <<'PY' >/dev/null 2>&1 || true
-import subprocess
-
-sas = "/opt/homebrew/bin/SwitchAudioSource"
-cur = subprocess.run([sas, "-c", "-t", "input"], capture_output=True, text=True).stdout.strip()
-all_in = [ln.strip() for ln in subprocess.run([sas, "-a", "-t", "input"], capture_output=True, text=True).stdout.splitlines() if ln.strip()]
-cur_is_mb = ("macbook" in cur.lower()) or ("built-in" in cur.lower())
-
-target = ""
-if cur_is_mb:
-    for dev in all_in:
-        low = dev.lower()
-        if "macbook" not in low and "built-in" not in low and "teams" not in low and "zoom" not in low and "blackhole" not in low and "parrot" not in low:
-            target = dev
-            break
-else:
-    for dev in all_in:
-        if "macbook" in dev.lower() or "built-in" in dev.lower():
-            target = dev
-            break
-
-if target:
-    subprocess.run([sas, "-s", target, "-t", "input"], check=False)
-PY
+        "$FETCH_BIN" audio-toggle-mic >/dev/null 2>&1 || true
         rm -f "$HOME/.cache/sequoia-widgets/audio.json"
-        python3 "$HOME/Scripts/widgets/fetch_dock.py" --force audio >/dev/null 2>&1 || true
+        "$FETCH_BIN" dock --force audio >/dev/null 2>&1 || true
         refresh_ubersicht
         ;;
     audio-eq-preset)
         PRESET="${1:-Standard}"
-        EQ_PRESET="$PRESET" python3 - <<'PY' >/dev/null 2>&1 || true
-import json, os, sys
-from pathlib import Path
-sys.path.insert(0, str(Path.home() / "Scripts" / "widgets"))
-import fetch_audio
-
-cfg = fetch_audio.load_eq_config()
-preset = os.environ["EQ_PRESET"]
-if preset == "Custom 1":
-    bands = list(cfg["custom1"])
-elif preset == "Custom 2":
-    bands = list(cfg["custom2"])
-elif preset in fetch_audio.EQ_PRESETS:
-    bands = list(fetch_audio.EQ_PRESETS[preset])
-else:
-    bands = list(fetch_audio.EQ_PRESETS["Standard"])
-    preset = "Standard"
-
-cfg["preset"] = preset
-cfg["bands"] = bands
-fetch_audio.EQ_CONFIG_FILE.parent.mkdir(parents=True, exist_ok=True)
-fetch_audio.EQ_CONFIG_FILE.write_text(json.dumps(cfg, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-PY
+        "$FETCH_BIN" audio-eq-preset "$PRESET" >/dev/null 2>&1 || true
         rm -f "$HOME/.cache/sequoia-widgets/audio.json"
-        python3 "$HOME/Scripts/widgets/fetch_dock.py" --force audio >/dev/null 2>&1 || true
+        "$FETCH_BIN" dock --force audio >/dev/null 2>&1 || true
         refresh_ubersicht
         ;;
     audio-eq-bands)
         PRESET="${1:-Custom 1}"
         CSV="${2:-}"
         if [ -n "$CSV" ]; then
-            EQ_PRESET="$PRESET" EQ_CSV="$CSV" python3 - <<'PY' >/dev/null 2>&1 || true
-import json, os, sys
-from pathlib import Path
-sys.path.insert(0, str(Path.home() / "Scripts" / "widgets"))
-import fetch_audio
-
-cfg = fetch_audio.load_eq_config()
-preset = os.environ["EQ_PRESET"]
-if preset not in ("Custom 1", "Custom 2"):
-    preset = "Custom 1"
-raw_vals = [x.strip() for x in os.environ["EQ_CSV"].split(",")]
-bands = fetch_audio._sanitize_bands(raw_vals, cfg["bands"])
-cfg["preset"] = preset
-cfg["bands"] = bands
-if preset == "Custom 1":
-    cfg["custom1"] = list(bands)
-else:
-    cfg["custom2"] = list(bands)
-fetch_audio.EQ_CONFIG_FILE.parent.mkdir(parents=True, exist_ok=True)
-fetch_audio.EQ_CONFIG_FILE.write_text(json.dumps(cfg, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-PY
+            "$FETCH_BIN" audio-eq-bands "$PRESET" "$CSV" >/dev/null 2>&1 || true
             rm -f "$HOME/.cache/sequoia-widgets/audio.json"
         fi
         ;;
     audio-eq-toggle)
         EQ_APP="$HOME/Scripts/widgets/SequoiaEQ.app"
         mkdir -p "$HOME/.cache/sequoia-widgets"
-        STATE="$(python3 - <<'PY'
-import json, os, subprocess, sys, time
-from pathlib import Path
-sys.path.insert(0, str(Path.home() / "Scripts" / "widgets"))
-import fetch_audio
-
-cfg = fetch_audio.load_eq_config()
-io = fetch_audio._fetch_coreaudio_io()
-running = fetch_audio._is_eq_running()
-pid_file = fetch_audio.EQ_PID_FILE
-
-if running or cfg.get("enabled"):
-    cfg["enabled"] = False
-    fetch_audio.EQ_CONFIG_FILE.write_text(json.dumps(cfg, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    if pid_file.exists():
-        try:
-            pid = int(pid_file.read_text().strip())
-            os.kill(pid, 15)
-            for _ in range(10):
-                try:
-                    os.kill(pid, 0)
-                    time.sleep(0.05)
-                except OSError:
-                    break
-        except Exception:
-            pass
-    subprocess.run(["pkill", "-TERM", "-f", "SequoiaEQ.app/Contents/MacOS/audio_eq_engine"], check=False)
-    time.sleep(0.2)
-    io_after = fetch_audio._fetch_coreaudio_io()
-    if io_after.get("current_output") == "BlackHole 2ch":
-        phys = io_after.get("outputs") or []
-        target = cfg.get("target_output") or ""
-        restore = target if (target and target in phys) else (phys[0] if phys else "")
-        if restore:
-            subprocess.run(["/opt/homebrew/bin/SwitchAudioSource", "-s", restore, "-t", "output"], check=False)
-    print("OFF")
-else:
-    if not io.get("blackhole_installed"):
-        print("NO_BH")
-        raise SystemExit(0)
-    cur_out = io.get("current_output") or ""
-    if cur_out and cur_out != "BlackHole 2ch":
-        cfg["target_output"] = cur_out
-    elif io.get("outputs"):
-        cfg["target_output"] = io["outputs"][0]
-    cfg["enabled"] = True
-    fetch_audio.EQ_CONFIG_FILE.write_text(json.dumps(cfg, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    print("ON")
-PY
-)"
+        STATE="$("$FETCH_BIN" audio-eq-toggle 2>/dev/null || echo OFF)"
         if [ "$STATE" = "ON" ] && [ -d "$EQ_APP" ]; then
             open -g -a "$EQ_APP"
             sleep 0.8
         fi
         rm -f "$HOME/.cache/sequoia-widgets/audio.json"
-        python3 "$HOME/Scripts/widgets/fetch_dock.py" --force audio >/dev/null 2>&1 || true
+        "$FETCH_BIN" dock --force audio >/dev/null 2>&1 || true
         refresh_ubersicht
         ;;
     audio-install-blackhole)
@@ -637,7 +379,7 @@ PY
         rm -f "$FIND_PID_FILE"
         if [ "$MODE" = "stop" ]; then
             rm -f "$HOME/.cache/sequoia-widgets/audio.json"
-            python3 "$HOME/Scripts/widgets/fetch_dock.py" --force audio >/dev/null 2>&1 || true
+            "$FETCH_BIN" dock --force audio >/dev/null 2>&1 || true
             refresh_ubersicht
             exit 0
         fi
@@ -653,7 +395,7 @@ PY
         (
             afplay "$FIND_WAV" >/dev/null 2>&1
             rm -f "$FIND_PID_FILE"
-            python3 "$HOME/Scripts/widgets/fetch_dock.py" --force audio >/dev/null 2>&1 || true
+            "$FETCH_BIN" dock --force audio >/dev/null 2>&1 || true
             refresh_ubersicht
         ) >/dev/null 2>&1 &
         SUB_PID=$!
@@ -661,7 +403,7 @@ PY
         AF_PID="$(pgrep -P "$SUB_PID" afplay 2>/dev/null || echo "$SUB_PID")"
         printf '%s\n%s\n' "$AF_PID" "$MODE" > "$FIND_PID_FILE"
         rm -f "$HOME/.cache/sequoia-widgets/audio.json"
-        python3 "$HOME/Scripts/widgets/fetch_dock.py" --force audio >/dev/null 2>&1 || true
+        "$FETCH_BIN" dock --force audio >/dev/null 2>&1 || true
         refresh_ubersicht
         ;;
     *)

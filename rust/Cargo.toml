@@ -1,0 +1,36 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/sequoia-core",
+    "crates/sequoia-fetch",
+    "crates/sequoia-finder",
+    "crates/sequoia-comandos",
+    "crates/sequoia-pomo",
+    "crates/sequoia-lock",
+    "crates/sequoia-yt",
+]
+
+[workspace.package]
+version = "1.0.0"
+edition = "2021"
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+libc = "0.2"
+regex = "1"
+signal-hook = "0.3"
+ureq = { version = "2", features = ["json"] }
+plist = "1"
+base64 = "0.22"
+sha1 = "0.10"
+unicode-width = "0.2"
+unicode-normalization = "0.1"
+rustfft = "6"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true

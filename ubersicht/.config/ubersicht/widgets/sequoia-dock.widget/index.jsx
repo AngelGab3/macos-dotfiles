@@ -5,7 +5,7 @@ const { useState, useEffect, useRef } = React;
 export const refreshFrequency = 5000;
 
 export const command =
-  'PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:$HOME/.local/bin:$PATH" /usr/bin/env python3 "$HOME/Scripts/widgets/fetch_dock.py"';
+  'PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:$HOME/.local/bin:$PATH" "$HOME/Scripts/bin/sequoia-fetch" dock';
 
 const ACTION = '"$HOME/Scripts/widgets/actions.sh"';
 

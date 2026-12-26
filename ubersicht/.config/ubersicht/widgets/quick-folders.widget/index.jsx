@@ -3,7 +3,7 @@ import { css, run } from 'uebersicht';
 export const refreshFrequency = 60000;
 
 export const command =
-  'PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:$HOME/.local/bin:$PATH" /usr/bin/env python3 "$HOME/Scripts/widgets/fetch_folders.py"';
+  'PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:$HOME/.local/bin:$PATH" "$HOME/Scripts/bin/sequoia-fetch" folders';
 
 const ACTION = '"$HOME/Scripts/widgets/actions.sh"';
 

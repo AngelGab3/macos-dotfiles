@@ -29,14 +29,14 @@ typeset -g POWERLEVEL9K_PROMPT_CHAR_ERROR_{VIINS,VICMD,VIVIS,VIOWR}_FOREGROUND=1
 # Aliases
 alias walnext="$HOME/Scripts/set_wallpaper.sh"
 alias readmode="$HOME/Scripts/toggle_reading_mode.sh"
-alias pomo="$HOME/Scripts/pomodoro.py"
+alias pomo="$HOME/Scripts/bin/sequoia-pomo"
 alias desktop-hide="defaults write com.apple.finder CreateDesktop -bool false && killall Finder"
 alias desktop-show="defaults write com.apple.finder CreateDesktop -bool true && killall Finder"
 alias lg="lazygit"
 alias piano="uv run --project $HOME/Documents/piano-studio piano-studio"
-alias comandos="$HOME/Scripts/comandos.py"
-alias atajos="$HOME/Scripts/comandos.py"
-alias ayuda="$HOME/Scripts/comandos.py"
+alias comandos="$HOME/Scripts/bin/sequoia-comandos"
+alias atajos="$HOME/Scripts/bin/sequoia-comandos"
+alias ayuda="$HOME/Scripts/bin/sequoia-comandos"
 alias ag="agy"
 alias ai="agy"
 alias finder="f"
@@ -45,7 +45,7 @@ alias finder="f"
 f() {
   local tmp target
   tmp="$(mktemp -t sfinder_cwd.XXXXXX)"
-  "$HOME/Scripts/finder.py" "$@" --cwd-file "$tmp"
+  "$HOME/Scripts/bin/sequoia-finder" "$@" --cwd-file "$tmp"
   if [[ -f "$tmp" ]]; then
     target="$(command cat "$tmp")"
     command rm -f "$tmp"
