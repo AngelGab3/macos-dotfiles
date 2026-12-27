@@ -10,8 +10,9 @@ use crate::macos_ops::{
 };
 use crate::preview::{
     build_dir_preview, compile_latex, get_pdf_page_count, in_kitty, is_audio_ext, is_img_ext,
-    is_pdf_ext, is_pdf_stale, is_tex_ext, kitty_clear_seq, kitty_place_seq, read_audio_preview,
-    read_text_preview, KittyBox, render_image_png, render_pdf_page, sibling_pdf, LatexResult,
+    is_md_ext, is_pdf_ext, is_pdf_stale, is_tex_ext, kitty_clear_seq, kitty_place_seq,
+    read_audio_preview, read_text_preview, render_image_png, render_markdown_preview,
+    render_pdf_page, sibling_pdf, KittyBox, LatexResult,
 };
 use crate::theme::{
     bg, display_width, fg, format_mtime, format_size, icon_for_entry, pad_vis, pad_vis_align,
@@ -485,10 +486,15 @@ pub struct SequoiaFinder {
 
     pdf_page: usize,
     tex_preview_mode: &'static str, // "pdf" | "source"
+    md_preview_mode: &'static str,  // "render" | "source"
+    preview_scroll: usize,
+    last_preview_w: usize,
+    last_preview_rows: usize,
     watch_tex_path: Option<PathBuf>,
     watch_mtime_ns: i64,
     last_latex_results: HashMap<PathBuf, LatexResult>,
     compiling_tex: HashSet<PathBuf>,
+    last_preview_poll: Instant,
 
     preview: PreviewState,
     modal: Option<ModalState>,
@@ -560,10 +566,15 @@ impl SequoiaFinder {
             clipboard_cut: false,
             pdf_page: 1,
             tex_preview_mode: "pdf",
+            md_preview_mode: "render",
+            preview_scroll: 0,
+            last_preview_w: 56,
+            last_preview_rows: 24,
             watch_tex_path: None,
             watch_mtime_ns: 0,
             last_latex_results: HashMap::new(),
             compiling_tex: HashSet::new(),
+            last_preview_poll: Instant::now(),
             preview: PreviewState {
                 pdf_page: 1,
                 pdf_pages: 1,
@@ -624,6 +635,7 @@ impl SequoiaFinder {
         }
 
         self.pdf_page = 1;
+        self.preview_scroll = 0;
         self.last_preview_key.clear();
         if let Some(enc) = find_enclosing_repo(&self.cwd) {
             self.git_cache.get(&enc, false);
@@ -719,6 +731,15 @@ impl SequoiaFinder {
                 lr_tag
             );
         }
+        if is_md_ext(&ext) {
+            return format!(
+                "md|{}|{}|{}|{}",
+                entry.path.display(),
+                mt,
+                self.md_preview_mode,
+                self.last_preview_w
+            );
+        }
         if is_img_ext(&ext) {
             return format!("img|{}|{}", entry.path.display(), mt);
         }
@@ -745,7 +766,11 @@ impl SequoiaFinder {
                         ..Default::default()
                     };
                 } else {
-                    let (lines, is_bin) = read_text_preview(&e.path, 60);
+                    let (lines, is_bin) = if is_md_ext(&e.ext()) {
+                        render_markdown_preview(&e.path, 60, 60)
+                    } else {
+                        read_text_preview(&e.path, 60)
+                    };
                     self.preview = PreviewState {
                         key: "headless".into(),
                         lines,
@@ -809,6 +834,8 @@ impl SequoiaFinder {
         let wake_w = self.wake_w;
         let pdf_page = self.pdf_page;
         let tex_mode = self.tex_preview_mode;
+        let md_mode = self.md_preview_mode;
+        let preview_w = self.last_preview_w.max(24);
         let latex_res = self.last_latex_results.get(&entry.path).cloned();
 
         thread::spawn(move || {
@@ -905,6 +932,16 @@ impl SequoiaFinder {
                     state.lines = lines;
                     state.is_binary = is_bin;
                 }
+            } else if is_md_ext(&ext) {
+                let (lines, is_bin) = if md_mode == "render" {
+                    render_markdown_preview(&entry.path, preview_w, 600)
+                } else {
+                    read_text_preview(&entry.path, 300)
+                };
+                state.lines = lines;
+                state.is_binary = is_bin;
+                state.is_pdf = false;
+                state.image_path = None;
             } else if is_audio_ext(&ext) {
                 let (lines, cover) = read_audio_preview(&entry.path);
                 state.lines = lines;
@@ -1050,6 +1087,32 @@ impl SequoiaFinder {
                 self.watch_mtime_ns = mt;
                 self.trigger_latex_compile(Some(wp));
             }
+        }
+    }
+
+    fn poll_live_preview(&mut self) {
+        if self.last_preview_poll.elapsed() < Duration::from_millis(400) {
+            return;
+        }
+        self.last_preview_poll = Instant::now();
+        if !self.show_preview || self.modal.is_some() {
+            return;
+        }
+        let Some(e) = self.current_entry().cloned() else {
+            return;
+        };
+        if e.is_dir {
+            return;
+        }
+        let ext = e.ext();
+        if !(is_md_ext(&ext) || is_tex_ext(&ext) || is_pdf_ext(&ext)) {
+            return;
+        }
+        if self.compiling_tex.contains(&e.path) {
+            return;
+        }
+        if self.preview_key_for(Some(&e)) != self.last_preview_key {
+            self.schedule_preview();
         }
     }
 
@@ -2106,6 +2169,7 @@ impl SequoiaFinder {
         let next = (self.selected_idx as isize + delta).clamp(0, max_i) as usize;
         self.selected_idx = next;
         self.pdf_page = 1;
+        self.preview_scroll = 0;
         self.schedule_preview();
         self.dirty_render = true;
     }
@@ -2341,20 +2405,57 @@ impl SequoiaFinder {
                             ACCENT_AHEAD,
                             2.0,
                         );
+                    } else if is_md_ext(&e.ext()) {
+                        self.md_preview_mode = if self.md_preview_mode == "render" {
+                            "source"
+                        } else {
+                            "render"
+                        };
+                        self.preview_scroll = 0;
+                        self.schedule_preview();
+                        self.set_status(
+                            format!(
+                                "Preview Markdown: {}",
+                                if self.md_preview_mode == "render" {
+                                    "Renderizado"
+                                } else {
+                                    "Código .md"
+                                }
+                            ),
+                            ACCENT_AHEAD,
+                            2.0,
+                        );
                     }
                 }
             }
             "[" => {
-                if self.pdf_page > 1 {
-                    self.pdf_page -= 1;
-                    self.schedule_preview();
+                if self.preview.is_pdf {
+                    if self.pdf_page > 1 {
+                        self.pdf_page -= 1;
+                        self.schedule_preview();
+                        self.dirty_render = true;
+                    }
+                } else {
+                    let step = self.last_preview_rows.saturating_sub(3).max(6);
+                    self.preview_scroll = self.preview_scroll.saturating_sub(step);
                     self.dirty_render = true;
                 }
             }
             "]" => {
-                if self.pdf_page < self.preview.pdf_pages.max(1) {
-                    self.pdf_page += 1;
-                    self.schedule_preview();
+                if self.preview.is_pdf {
+                    if self.pdf_page < self.preview.pdf_pages.max(1) {
+                        self.pdf_page += 1;
+                        self.schedule_preview();
+                        self.dirty_render = true;
+                    }
+                } else {
+                    let step = self.last_preview_rows.saturating_sub(3).max(6);
+                    let max_scroll = self
+                        .preview
+                        .lines
+                        .len()
+                        .saturating_sub(self.last_preview_rows.saturating_sub(1).max(1));
+                    self.preview_scroll = (self.preview_scroll + step).min(max_scroll);
                     self.dirty_render = true;
                 }
             }
@@ -2812,6 +2913,7 @@ impl SequoiaFinder {
                         if reg.index < self.entries.len() {
                             self.selected_idx = reg.index;
                             self.pdf_page = 1;
+                            self.preview_scroll = 0;
                             self.schedule_preview();
                             self.dirty_render = true;
                             if btn == 2 {
@@ -2895,6 +2997,10 @@ impl SequoiaFinder {
                 return ("LaTeX · PDF viejo".to_string(), ACCENT_DIRTY);
             }
             return ("LaTeX · PDF ✓".to_string(), ACCENT_CLEAN);
+        }
+
+        if is_md_ext(&ext) {
+            return (format!("MD · {}", format_size(entry.size)), FG_MUTED);
         }
 
         if is_pdf_ext(&ext) {
@@ -3449,6 +3555,10 @@ impl SequoiaFinder {
         self.last_image_box = None;
         let mut lines = Vec::new();
         let inner_w = width.saturating_sub(2).max(6);
+        if inner_w != self.last_preview_w {
+            self.last_preview_w = inner_w;
+            self.last_preview_poll = Instant::now() - Duration::from_secs(1);
+        }
 
         let Some(entry) = self.current_entry().cloned() else {
             lines.push(pad_vis(
@@ -3499,6 +3609,19 @@ impl SequoiaFinder {
                 "TeX"
             };
             meta_parts.push(format!("Vista: {}", mode));
+        } else if is_md_ext(&entry.ext()) {
+            let mode = if self.md_preview_mode == "render" {
+                "Render"
+            } else {
+                "MD"
+            };
+            meta_parts.push(format!("Vista: {}", mode));
+            let est_rows = height.saturating_sub(4).max(1);
+            if self.preview.lines.len() > est_rows {
+                let start = self.preview_scroll.min(self.preview.lines.len().saturating_sub(1)) + 1;
+                let end = (start + est_rows - 1).min(self.preview.lines.len());
+                meta_parts.push(format!("Lín {}-{}/{}", start, end, self.preview.lines.len()));
+            }
         }
         if !entry.tags.is_empty() {
             let joined: Vec<&str> = entry.tags.iter().take(3).map(|(n, _)| n.as_str()).collect();
@@ -3519,6 +3642,7 @@ impl SequoiaFinder {
         ));
 
         let body_rows = height.saturating_sub(lines.len()).max(1);
+        self.last_preview_rows = body_rows;
         if let Some(ref img_path) = self.preview.image_path {
             if in_kitty() && self.modal.is_none() && body_rows >= 4 {
                 let box_row = start_row + lines.len();
@@ -3551,8 +3675,28 @@ impl SequoiaFinder {
                 }
             }
         } else {
-            for ln in self.preview.lines.iter().take(body_rows) {
+            let is_md = is_md_ext(&entry.ext());
+            let hint_rows = if is_md && body_rows >= 6 { 1 } else { 0 };
+            let text_rows = body_rows - hint_rows;
+            let max_scroll = self.preview.lines.len().saturating_sub(text_rows);
+            let scroll = self.preview_scroll.min(max_scroll);
+            for ln in self.preview.lines.iter().skip(scroll).take(text_rows) {
                 lines.push(format!(" {} ", pad_vis(ln, inner_w)));
+            }
+            if hint_rows > 0 {
+                while lines.len() < height - 1 {
+                    lines.push(" ".repeat(width));
+                }
+                let hint = if self.md_preview_mode == "render" {
+                    "[: Subir  ]: Bajar  Tab: .md  e: nvim"
+                } else {
+                    "[: Subir  ]: Bajar  Tab: render  e: nvim"
+                };
+                lines.push(pad_vis_align(
+                    &format!("{}{}{}", fg(FG_FAINT), hint, RESET),
+                    width,
+                    "center",
+                ));
             }
         }
 
@@ -3666,7 +3810,8 @@ impl SequoiaFinder {
                     ("Acciones", "a o Clic der. Menú · A AirDrop · S Compartir · w Abrir con"),
                     ("macOS", "T Etiquetas · i Info · C Copiar Cmd+V · Z Zip · D Dup · K Alias"),
                     ("Git", "P Commit & Push · u Pull · g LazyGit"),
-                    ("LaTeX / PDF", "l Compilar .tex · L Watch · Tab PDF/.tex · [/] página"),
+                    ("LaTeX / PDF", "l Compilar .tex · L Watch · Tab PDF/.tex · [/] pág."),
+                    ("Markdown", "Render en vivo · Tab Render/.md · [/] scroll"),
                     ("Archivos", "Enter abrir · e Neovim · Espacio QuickLook · O Finder"),
                     ("Edición", "n nuevo · r renombrar · d papelera · y/x/c copiar/pegar"),
                     ("Búsqueda", "/ filtro vivo · f buscar (fd+fzf) · z saltar (zoxide)"),
@@ -4218,6 +4363,7 @@ impl SequoiaFinder {
         while self.running {
             self.drain_bg_events();
             self.poll_latex_watch();
+            self.poll_live_preview();
             if resized.swap(false, Ordering::Relaxed) {
                 self.dirty_render = true;
             }

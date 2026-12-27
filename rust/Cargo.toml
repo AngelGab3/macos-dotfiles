@@ -9,6 +9,7 @@ members = [
     "crates/sequoia-lock",
     "crates/sequoia-yt",
     "crates/sequoia-ada",
+    "crates/sequoia-live",
 ]
 
 [workspace.package]

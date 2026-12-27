@@ -1,8 +1,13 @@
 use crate::git_ops::GitInfo;
 use crate::theme::{
-    fg, format_size, icon_for_entry, ACCENT_AHEAD, ACCENT_CLEAN, ACCENT_DIRTY, ACCENT_ERR, BOLD,
-    FG_FAINT, FG_MUTED, FG_PRIMARY, FG_SECONDARY, RESET,
+    bg, display_width, fg, format_size, icon_for_entry, pad_vis, truncate_vis, ACCENT_AHEAD,
+    ACCENT_CLEAN, ACCENT_DIRTY, ACCENT_ERR, BG_CARD_ALT, BOLD, BORDER_SUBTLE, FG_FAINT, FG_MUTED,
+    FG_PRIMARY, FG_SECONDARY, RESET,
 };
+
+const ITALIC: &str = "\x1b[3m";
+const UNDERLINE: &str = "\x1b[4m";
+const STRIKE: &str = "\x1b[9m";
 use base64::Engine;
 use regex::Regex;
 use sequoia_core::macos::{enriched_path, resolve_bin, run_command_timeout};
@@ -23,6 +28,10 @@ pub const CACHE_DIR: &str = "/tmp/sfinder_cache";
 
 pub fn is_tex_ext(ext: &str) -> bool {
     matches!(ext, ".tex" | ".ltx")
+}
+
+pub fn is_md_ext(ext: &str) -> bool {
+    matches!(ext, ".md" | ".markdown")
 }
 
 pub fn is_pdf_ext(ext: &str) -> bool {
@@ -627,6 +636,965 @@ pub fn compile_latex(tex_path: &Path) -> LatexResult {
     }
 }
 
+// ── Native ANSI Markdown renderer (no PDF compilation) ─────────────────────
+static HTML_TAG_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"</?[A-Za-z][^>]*>").unwrap());
+static TABLE_SEP_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*$").unwrap()
+});
+static FRAC_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\\frac\{([^{}]+)\}\{([^{}]+)\}").unwrap());
+static MATHBB_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\\mathbb\{([A-Z])\}").unwrap());
+static ORDERED_LIST_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^(\s*)(\d+)\.\s+(.*)$").unwrap());
+static CALLOUT_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*(.*)$").unwrap());
+
+fn lang_to_ext(lang: &str) -> &'static str {
+    match lang.trim().to_ascii_lowercase().as_str() {
+        "rust" | "rs" => ".rs",
+        "python" | "py" => ".py",
+        "javascript" | "js" | "mjs" | "cjs" => ".js",
+        "jsx" => ".jsx",
+        "typescript" | "ts" => ".ts",
+        "tsx" => ".tsx",
+        "lua" => ".lua",
+        "sh" | "bash" | "shell" => ".sh",
+        "zsh" => ".zsh",
+        "c" => ".c",
+        "cpp" | "c++" | "cc" => ".cpp",
+        "go" | "golang" => ".go",
+        "swift" => ".swift",
+        "sql" => ".sql",
+        "toml" => ".toml",
+        "yaml" | "yml" => ".yaml",
+        "html" | "xml" => ".html",
+        "css" => ".css",
+        "scss" => ".scss",
+        "tex" | "latex" => ".tex",
+        "typst" | "typ" => ".typ",
+        _ => "",
+    }
+}
+
+fn pretty_tex_math(expr: &str) -> String {
+    let mut s = expr.to_string();
+    s = FRAC_RE.replace_all(&s, "($1)/($2)").into_owned();
+    s = MATHBB_RE
+        .replace_all(&s, |caps: &regex::Captures| {
+            match &caps[1] {
+                "R" => "ℝ",
+                "N" => "ℕ",
+                "Z" => "ℤ",
+                "Q" => "ℚ",
+                "C" => "ℂ",
+                other => other,
+            }
+            .to_string()
+        })
+        .into_owned();
+
+    const REPLACEMENTS: &[(&str, &str)] = &[
+        ("\\Leftrightarrow", "⇔"),
+        ("\\leftrightarrow", "↔"),
+        ("\\Rightarrow", "⇒"),
+        ("\\rightarrow", "→"),
+        ("\\leftarrow", "←"),
+        ("\\subseteq", "⊆"),
+        ("\\subset", "⊂"),
+        ("\\approx", "≈"),
+        ("\\forall", "∀"),
+        ("\\exists", "∃"),
+        ("\\partial", "∂"),
+        ("\\lambda", "λ"),
+        ("\\Lambda", "Λ"),
+        ("\\infty", "∞"),
+        ("\\nabla", "∇"),
+        ("\\notin", "∉"),
+        ("\\equiv", "≡"),
+        ("\\times", "×"),
+        ("\\alpha", "α"),
+        ("\\gamma", "γ"),
+        ("\\Gamma", "Γ"),
+        ("\\delta", "δ"),
+        ("\\Delta", "Δ"),
+        ("\\theta", "θ"),
+        ("\\Theta", "Θ"),
+        ("\\sigma", "σ"),
+        ("\\Sigma", "Σ"),
+        ("\\omega", "ω"),
+        ("\\Omega", "Ω"),
+        ("\\kappa", "κ"),
+        ("\\epsilon", "ε"),
+        ("\\varepsilon", "ε"),
+        ("\\varphi", "φ"),
+        ("\\beta", "β"),
+        ("\\zeta", "ζ"),
+        ("\\sqrt", "√"),
+        ("\\cdot", "·"),
+        ("\\prod", "∏"),
+        ("\\int", "∫"),
+        ("\\sum", "∑"),
+        ("\\leq", "≤"),
+        ("\\geq", "≥"),
+        ("\\neq", "≠"),
+        ("\\cup", "∪"),
+        ("\\cap", "∩"),
+        ("\\phi", "φ"),
+        ("\\Phi", "Φ"),
+        ("\\psi", "ψ"),
+        ("\\Psi", "Ψ"),
+        ("\\rho", "ρ"),
+        ("\\tau", "τ"),
+        ("\\chi", "χ"),
+        ("\\eta", "η"),
+        ("\\xi", "ξ"),
+        ("\\pi", "π"),
+        ("\\Pi", "Π"),
+        ("\\mu", "μ"),
+        ("\\nu", "ν"),
+        ("\\pm", "±"),
+        ("\\le", "≤"),
+        ("\\ge", "≥"),
+        ("\\ne", "≠"),
+        ("\\in", "∈"),
+        ("\\to", "→"),
+        ("\\,", " "),
+        ("\\;", " "),
+        ("\\!", ""),
+        ("^2", "²"),
+        ("^3", "³"),
+        ("^n", "ⁿ"),
+    ];
+    for (from, to) in REPLACEMENTS {
+        if s.contains(from) {
+            s = s.replace(from, to);
+        }
+    }
+    s
+}
+
+fn find_closing_delim(s: &str, delim: &str) -> Option<usize> {
+    s.find(delim)
+}
+
+fn render_inline_md(text: &str, base_style: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 32);
+    out.push_str(base_style);
+    let mut rest = text;
+
+    while !rest.is_empty() {
+        // 1. Inline code: `...`
+        if let Some(after) = rest.strip_prefix('`') {
+            if let Some(end) = after.find('`') {
+                let code = &after[..end];
+                out.push_str(&format!(
+                    "{}{} {} {}{}",
+                    bg(BG_CARD_ALT),
+                    fg(ACCENT_DIRTY),
+                    code,
+                    RESET,
+                    base_style
+                ));
+                rest = &after[end + 1..];
+                continue;
+            }
+        }
+
+        // 2. Inline math: $...$ (skip $$ which is block math)
+        if rest.starts_with('$') && !rest.starts_with("$$") {
+            let after = &rest[1..];
+            if let Some(end) = after.find('$') {
+                let expr = &after[..end];
+                let valid = !expr.is_empty()
+                    && !expr.starts_with(' ')
+                    && !expr.ends_with(' ')
+                    && !expr.contains('\n');
+                if valid {
+                    out.push_str(&format!(
+                        "{}{}{}{}{}",
+                        fg(ACCENT_AHEAD),
+                        ITALIC,
+                        pretty_tex_math(expr),
+                        RESET,
+                        base_style
+                    ));
+                    rest = &after[end + 1..];
+                    continue;
+                }
+            }
+        }
+
+        // 3. Images: ![alt](url)
+        if let Some(after) = rest.strip_prefix("![") {
+            if let Some(mid) = after.find("](") {
+                let after_mid = &after[mid + 2..];
+                if let Some(end) = after_mid.find(')') {
+                    let alt = &after[..mid];
+                    let label = if alt.is_empty() { "imagen" } else { alt };
+                    out.push_str(&format!(
+                        "{}🖼 {}{}{}",
+                        fg(ACCENT_CLEAN),
+                        label,
+                        RESET,
+                        base_style
+                    ));
+                    rest = &after_mid[end + 1..];
+                    continue;
+                }
+            }
+        }
+
+        // 4. Obsidian wiki-links: [[target|alias]] or [[target]]
+        if let Some(after) = rest.strip_prefix("[[") {
+            if let Some(end) = after.find("]]") {
+                let inner = &after[..end];
+                let display = inner.split('|').next_back().unwrap_or(inner);
+                out.push_str(&format!(
+                    "{}{}{}{}{}",
+                    UNDERLINE,
+                    fg(ACCENT_AHEAD),
+                    display,
+                    RESET,
+                    base_style
+                ));
+                rest = &after[end + 2..];
+                continue;
+            }
+        }
+
+        // 5. Links: [label](url)
+        if let Some(after) = rest.strip_prefix('[') {
+            if let Some(mid) = after.find("](") {
+                let label = &after[..mid];
+                if !label.contains('\n') && !label.contains('[') {
+                    let after_mid = &after[mid + 2..];
+                    if let Some(end) = after_mid.find(')') {
+                        let clean_label = HTML_TAG_RE.replace_all(label, "");
+                        out.push_str(&format!(
+                            "{}{}{}{}{}",
+                            UNDERLINE,
+                            fg(ACCENT_AHEAD),
+                            clean_label,
+                            RESET,
+                            base_style
+                        ));
+                        rest = &after_mid[end + 1..];
+                        continue;
+                    }
+                }
+            }
+        }
+
+        // 6. Bold + Italic: ***...***
+        if let Some(after) = rest.strip_prefix("***") {
+            if let Some(end) = find_closing_delim(after, "***") {
+                let inner = &after[..end];
+                if !inner.is_empty() && !inner.starts_with(' ') {
+                    let rendered =
+                        render_inline_md(inner, &format!("{}{}{}{}", base_style, BOLD, ITALIC, fg(FG_PRIMARY)));
+                    out.push_str(&rendered);
+                    out.push_str(RESET);
+                    out.push_str(base_style);
+                    rest = &after[end + 3..];
+                    continue;
+                }
+            }
+        }
+
+        // 7. Bold: **...** or __...__
+        if let Some(after) = rest.strip_prefix("**") {
+            if let Some(end) = find_closing_delim(after, "**") {
+                let inner = &after[..end];
+                if !inner.is_empty() && !inner.starts_with(' ') {
+                    let bs = format!("{}{}", BOLD, fg(FG_PRIMARY));
+                    out.push_str(&render_inline_md(inner, &bs));
+                    out.push_str(RESET);
+                    out.push_str(base_style);
+                    rest = &after[end + 2..];
+                    continue;
+                }
+            }
+        }
+        if let Some(after) = rest.strip_prefix("__") {
+            if let Some(end) = find_closing_delim(after, "__") {
+                let inner = &after[..end];
+                if !inner.is_empty() && !inner.starts_with(' ') {
+                    let bs = format!("{}{}", BOLD, fg(FG_PRIMARY));
+                    out.push_str(&render_inline_md(inner, &bs));
+                    out.push_str(RESET);
+                    out.push_str(base_style);
+                    rest = &after[end + 2..];
+                    continue;
+                }
+            }
+        }
+
+        // 8. Strikethrough: ~~...~~
+        if let Some(after) = rest.strip_prefix("~~") {
+            if let Some(end) = find_closing_delim(after, "~~") {
+                let inner = &after[..end];
+                if !inner.is_empty() {
+                    out.push_str(&format!(
+                        "{}{}{}{}{}",
+                        STRIKE,
+                        fg(FG_FAINT),
+                        inner,
+                        RESET,
+                        base_style
+                    ));
+                    rest = &after[end + 2..];
+                    continue;
+                }
+            }
+        }
+
+        // 9. Italic: *...*
+        if rest.starts_with('*') && !rest.starts_with("**") {
+            let after = &rest[1..];
+            if let Some(end) = after.find('*') {
+                let inner = &after[..end];
+                if !inner.is_empty() && !inner.starts_with(' ') && !inner.ends_with(' ') {
+                    let is = format!("{}{}", base_style, ITALIC);
+                    out.push_str(&render_inline_md(inner, &is));
+                    out.push_str(RESET);
+                    out.push_str(base_style);
+                    rest = &after[end + 1..];
+                    continue;
+                }
+            }
+        }
+
+        // 10. Common inline HTML tags
+        if rest.starts_with('<') {
+            if let Some(gt) = rest.find('>') {
+                let tag = &rest[1..gt];
+                let tag_low = tag.trim().to_ascii_lowercase();
+                if matches!(tag_low.as_str(), "i" | "em") {
+                    if let Some(close_rel) = rest[gt + 1..].to_ascii_lowercase().find(if tag_low == "i" { "</i>" } else { "</em>" }) {
+                        let inner = &rest[gt + 1..gt + 1 + close_rel];
+                        let is = format!("{}{}", base_style, ITALIC);
+                        out.push_str(&render_inline_md(inner, &is));
+                        out.push_str(RESET);
+                        out.push_str(base_style);
+                        let close_len = if tag_low == "i" { 4 } else { 5 };
+                        rest = &rest[gt + 1 + close_rel + close_len..];
+                        continue;
+                    }
+                } else if matches!(tag_low.as_str(), "b" | "strong") {
+                    let close_tag = if tag_low == "b" { "</b>" } else { "</strong>" };
+                    if let Some(close_rel) = rest[gt + 1..].to_ascii_lowercase().find(close_tag) {
+                        let inner = &rest[gt + 1..gt + 1 + close_rel];
+                        let bs = format!("{}{}", BOLD, fg(FG_PRIMARY));
+                        out.push_str(&render_inline_md(inner, &bs));
+                        out.push_str(RESET);
+                        out.push_str(base_style);
+                        rest = &rest[gt + 1 + close_rel + close_tag.len()..];
+                        continue;
+                    }
+                } else if tag_low == "code" {
+                    if let Some(close_rel) = rest[gt + 1..].to_ascii_lowercase().find("</code>") {
+                        let inner = &rest[gt + 1..gt + 1 + close_rel];
+                        out.push_str(&format!(
+                            "{}{} {} {}{}",
+                            bg(BG_CARD_ALT),
+                            fg(ACCENT_DIRTY),
+                            inner,
+                            RESET,
+                            base_style
+                        ));
+                        rest = &rest[gt + 1 + close_rel + 7..];
+                        continue;
+                    }
+                } else if tag_low == "br" || tag_low == "br/" || tag_low == "br /" {
+                    out.push(' ');
+                    rest = &rest[gt + 1..];
+                    continue;
+                } else if tag_low.starts_with('/')
+                    || tag_low.starts_with("div")
+                    || tag_low.starts_with("p ")
+                    || tag_low == "p"
+                    || tag_low.starts_with("span")
+                    || tag_low.starts_with("img")
+                    || tag_low.starts_with("a ")
+                    || tag_low.starts_with("!--")
+                {
+                    rest = &rest[gt + 1..];
+                    continue;
+                }
+            }
+        }
+
+        // Default: consume one UTF-8 char
+        let ch = rest.chars().next().unwrap();
+        out.push(ch);
+        rest = &rest[ch.len_utf8()..];
+    }
+
+    out.push_str(RESET);
+    out
+}
+
+fn sgr_len(s: &str) -> usize {
+    let b = s.as_bytes();
+    if b.len() >= 2 && b[0] == 0x1b && b[1] == b'[' {
+        let mut i = 2;
+        while i < b.len() {
+            if b[i].is_ascii_alphabetic() {
+                return i + 1;
+            }
+            if !(b[i].is_ascii_digit() || b[i] == b';' || b[i] == b'?') {
+                return 0;
+            }
+            i += 1;
+        }
+    }
+    0
+}
+
+fn tokenize_ansi_words(styled: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    let mut cur = String::new();
+    let mut active_sgr = String::new();
+    let mut i = 0usize;
+    let bytes = styled.as_bytes();
+
+    while i < bytes.len() {
+        if bytes[i] == 0x1b {
+            let skip = sgr_len(&styled[i..]);
+            if skip > 0 {
+                let seq = &styled[i..i + skip];
+                if seq == RESET {
+                    active_sgr.clear();
+                } else {
+                    active_sgr.push_str(seq);
+                }
+                cur.push_str(seq);
+                i += skip;
+                continue;
+            }
+        }
+        let ch = styled[i..].chars().next().unwrap();
+        let clen = ch.len_utf8();
+        if ch.is_whitespace() {
+            if !cur.is_empty() && display_width(&cur) > 0 {
+                if !active_sgr.is_empty() {
+                    cur.push_str(RESET);
+                }
+                words.push(cur);
+                cur = active_sgr.clone();
+            }
+            i += clen;
+            continue;
+        }
+        cur.push(ch);
+        i += clen;
+    }
+    if !cur.is_empty() && display_width(&cur) > 0 {
+        if !active_sgr.is_empty() {
+            cur.push_str(RESET);
+        }
+        words.push(cur);
+    }
+    words
+}
+
+fn wrap_ansi_lines(styled: &str, max_w: usize, first_prefix: &str, cont_prefix: &str) -> Vec<String> {
+    let fp_w = display_width(first_prefix);
+    let cp_w = display_width(cont_prefix);
+    let first_avail = max_w.saturating_sub(fp_w).max(8);
+    let cont_avail = max_w.saturating_sub(cp_w).max(8);
+
+    let words = tokenize_ansi_words(styled);
+    if words.is_empty() {
+        return vec![format!("{}{}", first_prefix, RESET)];
+    }
+
+    let mut out = Vec::new();
+    let mut line = String::from(first_prefix);
+    let mut line_w = 0usize;
+    let mut avail = first_avail;
+
+    for word in words {
+        let ww = display_width(&word);
+        if line_w == 0 {
+            if ww > avail {
+                line.push_str(&truncate_vis(&word, avail));
+                line_w = avail;
+            } else {
+                line.push_str(&word);
+                line_w = ww;
+            }
+        } else if line_w + 1 + ww <= avail {
+            line.push(' ');
+            line.push_str(&word);
+            line_w += 1 + ww;
+        } else {
+            line.push_str(RESET);
+            out.push(line);
+            line = String::from(cont_prefix);
+            avail = cont_avail;
+            if ww > avail {
+                line.push_str(&truncate_vis(&word, avail));
+                line_w = avail;
+            } else {
+                line.push_str(&word);
+                line_w = ww;
+            }
+        }
+    }
+    line.push_str(RESET);
+    out.push(line);
+    out
+}
+
+fn parse_table_row(line: &str) -> Vec<String> {
+    let trimmed = line.trim().trim_start_matches('|').trim_end_matches('|');
+    trimmed
+        .split('|')
+        .map(|cell| cell.trim().to_string())
+        .collect()
+}
+
+fn render_table(rows: &[Vec<String>], max_w: usize) -> Vec<String> {
+    if rows.is_empty() {
+        return Vec::new();
+    }
+    let ncols = rows.iter().map(|r| r.len()).max().unwrap_or(1).max(1);
+    let mut col_w = vec![3usize; ncols];
+    for row in rows {
+        for (i, cell) in row.iter().enumerate() {
+            let plain = render_inline_md(cell, "");
+            let w = display_width(&plain).max(3);
+            if w > col_w[i] {
+                col_w[i] = w;
+            }
+        }
+    }
+    let overhead = ncols * 3 + 1; // "│ " + " " per col + trailing "│"
+    let avail = max_w.saturating_sub(overhead).max(ncols * 3);
+    let total_col: usize = col_w.iter().sum();
+    if total_col > avail {
+        let scale = avail as f64 / total_col as f64;
+        for w in &mut col_w {
+            *w = ((*w as f64 * scale).floor() as usize).max(3);
+        }
+        let mut sum: usize = col_w.iter().sum();
+        while sum > avail {
+            if let Some(max_c) = col_w.iter_mut().max() {
+                if *max_c > 3 {
+                    *max_c -= 1;
+                    sum -= 1;
+                } else {
+                    break;
+                }
+            }
+        }
+    }
+
+    let bcol = fg(BORDER_SUBTLE);
+    let build_border = |left: &str, mid: &str, right: &str| -> String {
+        let mut s = format!("{}{}", bcol, left);
+        for (i, &w) in col_w.iter().enumerate() {
+            if i > 0 {
+                s.push_str(mid);
+            }
+            s.push_str(&"─".repeat(w + 2));
+        }
+        s.push_str(right);
+        s.push_str(RESET);
+        s
+    };
+
+    let mut out = Vec::new();
+    out.push(build_border("┌", "┬", "┐"));
+    for (ri, row) in rows.iter().enumerate() {
+        let mut line = String::new();
+        for (ci, &w) in col_w.iter().enumerate() {
+            let cell = row.get(ci).map(|s| s.as_str()).unwrap_or("");
+            let style = if ri == 0 {
+                format!("{}{}", BOLD, fg(FG_PRIMARY))
+            } else {
+                fg(FG_SECONDARY)
+            };
+            let rendered = render_inline_md(cell, &style);
+            line.push_str(&format!("{}│{} {} ", bcol, RESET, pad_vis(&rendered, w)));
+        }
+        line.push_str(&format!("{}│{}", bcol, RESET));
+        out.push(line);
+        if ri == 0 && rows.len() > 1 {
+            out.push(build_border("├", "┼", "┤"));
+        }
+    }
+    out.push(build_border("└", "┴", "┘"));
+    out
+}
+
+pub fn render_markdown_preview(path: &Path, width: usize, max_lines: usize) -> (Vec<String>, bool) {
+    let mut fh = match fs::File::open(path) {
+        Ok(f) => f,
+        Err(e) => {
+            return (
+                vec![format!("{}No se pudo leer: {}{}", fg(ACCENT_ERR), e, RESET)],
+                false,
+            )
+        }
+    };
+    let mut buf = vec![0u8; 131_072];
+    let n = match fh.read(&mut buf) {
+        Ok(n) => n,
+        Err(e) => {
+            return (
+                vec![format!("{}No se pudo leer: {}{}", fg(ACCENT_ERR), e, RESET)],
+                false,
+            )
+        }
+    };
+    buf.truncate(n);
+    if buf[..buf.len().min(2048)].contains(&0) {
+        return (Vec::new(), true);
+    }
+
+    let text = String::from_utf8_lossy(&buf)
+        .replace("\r\n", "\n")
+        .replace('\r', "\n")
+        .replace('\t', "    ");
+    let raw_lines: Vec<&str> = text.lines().collect();
+    let w = width.max(20);
+    let mut out: Vec<String> = Vec::new();
+    let mut i = 0usize;
+
+    // 1. Optional YAML frontmatter (compact pill summary)
+    if raw_lines.first().map(|l| l.trim()) == Some("---") {
+        if let Some(end_off) = raw_lines[1..raw_lines.len().min(32)]
+            .iter()
+            .position(|l| l.trim() == "---" || l.trim() == "...")
+        {
+            let mut pills = Vec::new();
+            for fm_line in &raw_lines[1..=end_off] {
+                if let Some((k, v)) = fm_line.split_once(':') {
+                    let key = k.trim().to_ascii_lowercase();
+                    let val = v.trim().trim_matches('"').trim_matches('\'');
+                    if !val.is_empty()
+                        && matches!(
+                            key.as_str(),
+                            "title" | "titulo" | "date" | "fecha" | "tags" | "author" | "autor"
+                        )
+                    {
+                        pills.push(val.to_string());
+                    }
+                }
+            }
+            if !pills.is_empty() {
+                let pill_line = format!(
+                    "{}◆ {}{}{}",
+                    fg(ACCENT_AHEAD),
+                    fg(FG_MUTED),
+                    pills.join(" · "),
+                    RESET
+                );
+                out.push(truncate_vis(&pill_line, w));
+                out.push(format!("{}{}{}", fg(BORDER_SUBTLE), "─".repeat(w), RESET));
+                out.push(String::new());
+            }
+            i = end_off + 2;
+        }
+    }
+
+    let mut in_comment = false;
+
+    while i < raw_lines.len() && out.len() < max_lines {
+        let line = raw_lines[i];
+        let trimmed = line.trim();
+
+        // 2. HTML comments
+        if in_comment {
+            if trimmed.contains("-->") {
+                in_comment = false;
+            }
+            i += 1;
+            continue;
+        }
+        if trimmed.starts_with("<!--") {
+            if !trimmed.contains("-->") {
+                in_comment = true;
+            }
+            i += 1;
+            continue;
+        }
+
+        // 3. Fenced code blocks
+        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            let fence = &trimmed[..3];
+            let lang = trimmed[3..].trim().split_whitespace().next().unwrap_or("");
+            let code_ext = lang_to_ext(lang);
+            let hdr_label = if lang.is_empty() { "code" } else { lang };
+            let dashes = w.saturating_sub(hdr_label.len() + 4).max(2);
+            out.push(format!(
+                "{}╭─ {}{}{}{} {}{}",
+                fg(BORDER_SUBTLE),
+                fg(ACCENT_AHEAD),
+                hdr_label,
+                RESET,
+                fg(BORDER_SUBTLE),
+                "─".repeat(dashes),
+                RESET
+            ));
+            i += 1;
+            while i < raw_lines.len() && out.len() < max_lines {
+                if raw_lines[i].trim().starts_with(fence) {
+                    i += 1;
+                    break;
+                }
+                let tinted = tint_code_line(raw_lines[i], code_ext);
+                out.push(format!(
+                    "{}│{} {}",
+                    fg(BORDER_SUBTLE),
+                    RESET,
+                    truncate_vis(&tinted, w.saturating_sub(2).max(4))
+                ));
+                i += 1;
+            }
+            out.push(format!(
+                "{}╰{}{}",
+                fg(BORDER_SUBTLE),
+                "─".repeat(w.saturating_sub(1).max(2)),
+                RESET
+            ));
+            continue;
+        }
+
+        // 4. Display math blocks: $$ ... $$
+        if trimmed.starts_with("$$") {
+            if trimmed.len() > 2 && trimmed.ends_with("$$") && trimmed != "$$" {
+                let inner = trimmed[2..trimmed.len() - 2].trim();
+                let math = pretty_tex_math(inner);
+                out.push(format!(
+                    "{}┃ {}{}{}{}",
+                    fg(ACCENT_AHEAD),
+                    ITALIC,
+                    fg(FG_PRIMARY),
+                    truncate_vis(&math, w.saturating_sub(2).max(4)),
+                    RESET
+                ));
+                i += 1;
+                continue;
+            }
+            i += 1;
+            while i < raw_lines.len() && out.len() < max_lines {
+                if raw_lines[i].trim().starts_with("$$") {
+                    i += 1;
+                    break;
+                }
+                let math = pretty_tex_math(raw_lines[i].trim());
+                out.push(format!(
+                    "{}┃ {}{}{}{}",
+                    fg(ACCENT_AHEAD),
+                    ITALIC,
+                    fg(FG_PRIMARY),
+                    truncate_vis(&math, w.saturating_sub(2).max(4)),
+                    RESET
+                ));
+                i += 1;
+            }
+            continue;
+        }
+
+        // Blank lines (collapse consecutive blanks)
+        if trimmed.is_empty() {
+            if out.last().map(|l| !l.is_empty()).unwrap_or(false) {
+                out.push(String::new());
+            }
+            i += 1;
+            continue;
+        }
+
+        // 5. Headings
+        let hashes = trimmed.bytes().take_while(|&b| b == b'#').count();
+        if (1..=6).contains(&hashes) && trimmed.as_bytes().get(hashes) == Some(&b' ') {
+            let heading_raw = trimmed[hashes + 1..].trim();
+            if hashes <= 2 && out.last().map(|l| !l.is_empty()).unwrap_or(false) {
+                out.push(String::new());
+            }
+            match hashes {
+                1 => {
+                    let styled = render_inline_md(heading_raw, &format!("{}{}", BOLD, fg(FG_PRIMARY)));
+                    let rule_len = display_width(&styled).clamp(6, w);
+                    out.push(truncate_vis(&styled, w));
+                    out.push(format!(
+                        "{}{}{}",
+                        fg(ACCENT_AHEAD),
+                        "━".repeat(rule_len),
+                        RESET
+                    ));
+                }
+                2 => {
+                    let styled = render_inline_md(heading_raw, &format!("{}{}", BOLD, fg(ACCENT_AHEAD)));
+                    let rule_len = display_width(&styled).clamp(6, w);
+                    out.push(truncate_vis(&styled, w));
+                    out.push(format!(
+                        "{}{}{}",
+                        fg(BORDER_SUBTLE),
+                        "─".repeat(rule_len),
+                        RESET
+                    ));
+                }
+                3 => {
+                    let styled = render_inline_md(heading_raw, &format!("{}{}", BOLD, fg(FG_PRIMARY)));
+                    out.push(truncate_vis(
+                        &format!("{}▸ {}{}", fg(ACCENT_AHEAD), styled, RESET),
+                        w,
+                    ));
+                }
+                _ => {
+                    let styled = render_inline_md(heading_raw, &format!("{}{}", BOLD, fg(FG_SECONDARY)));
+                    out.push(truncate_vis(
+                        &format!("{}· {}{}", fg(FG_MUTED), styled, RESET),
+                        w,
+                    ));
+                }
+            }
+            i += 1;
+            continue;
+        }
+
+        // 6. Horizontal rules
+        let is_hr = trimmed.len() >= 3
+            && (trimmed.chars().all(|c| c == '-' || c == ' ') && trimmed.matches('-').count() >= 3
+                || trimmed.chars().all(|c| c == '*' || c == ' ') && trimmed.matches('*').count() >= 3
+                || trimmed.chars().all(|c| c == '_' || c == ' ') && trimmed.matches('_').count() >= 3);
+        if is_hr {
+            out.push(format!("{}{}{}", fg(BORDER_SUBTLE), "─".repeat(w), RESET));
+            i += 1;
+            continue;
+        }
+
+        // 7. Pipe tables
+        if trimmed.contains('|')
+            && i + 1 < raw_lines.len()
+            && TABLE_SEP_RE.is_match(raw_lines[i + 1].trim())
+        {
+            let mut rows = vec![parse_table_row(trimmed)];
+            i += 2;
+            while i < raw_lines.len() {
+                let r = raw_lines[i].trim();
+                if r.is_empty() || !r.contains('|') {
+                    break;
+                }
+                rows.push(parse_table_row(r));
+                i += 1;
+            }
+            out.extend(render_table(&rows, w));
+            continue;
+        }
+
+        // 8. Blockquotes & Callouts
+        if let Some(after_gt) = trimmed.strip_prefix('>') {
+            let content = after_gt.strip_prefix(' ').unwrap_or(after_gt);
+            if let Some(caps) = CALLOUT_RE.captures(content.trim()) {
+                let kind = &caps[1];
+                let rest_txt = caps[2].trim();
+                let (icon, col) = match kind {
+                    "TIP" => ("✦", ACCENT_CLEAN),
+                    "IMPORTANT" => ("◆", ACCENT_AHEAD),
+                    "WARNING" => ("▲", ACCENT_DIRTY),
+                    "CAUTION" => ("✖", ACCENT_ERR),
+                    _ => ("ℹ", ACCENT_AHEAD),
+                };
+                out.push(format!(
+                    "{}┃ {}{}{} {}{}",
+                    fg(col),
+                    BOLD,
+                    icon,
+                    if rest_txt.is_empty() {
+                        format!(" {}", kind)
+                    } else {
+                        format!(" {} — {}", kind, rest_txt)
+                    },
+                    RESET,
+                    ""
+                ));
+            } else {
+                let styled = render_inline_md(content, &format!("{}{}", ITALIC, fg(FG_SECONDARY)));
+                let pfx = format!("{}│{} ", fg(BORDER_SUBTLE), RESET);
+                out.extend(wrap_ansi_lines(&styled, w, &pfx, &pfx));
+            }
+            i += 1;
+            continue;
+        }
+
+        // 9. Lists & Task Lists
+        let indent_spaces = line.bytes().take_while(|&b| b == b' ').count();
+        let level = (indent_spaces / 2).min(4);
+        let indent_str = "  ".repeat(level);
+        if let Some(item_rest) = trimmed
+            .strip_prefix("- [x] ")
+            .or_else(|| trimmed.strip_prefix("- [X] "))
+            .or_else(|| trimmed.strip_prefix("* [x] "))
+            .or_else(|| trimmed.strip_prefix("* [X] "))
+        {
+            let styled = render_inline_md(item_rest, &format!("{}{}", STRIKE, fg(FG_MUTED)));
+            let fp = format!("{}{}☑{} ", indent_str, fg(ACCENT_CLEAN), RESET);
+            let cp = format!("{}  ", indent_str);
+            out.extend(wrap_ansi_lines(&styled, w, &fp, &cp));
+            i += 1;
+            continue;
+        }
+        if let Some(item_rest) = trimmed
+            .strip_prefix("- [ ] ")
+            .or_else(|| trimmed.strip_prefix("* [ ] "))
+        {
+            let styled = render_inline_md(item_rest, &fg(FG_PRIMARY));
+            let fp = format!("{}{}☐{} ", indent_str, fg(ACCENT_AHEAD), RESET);
+            let cp = format!("{}  ", indent_str);
+            out.extend(wrap_ansi_lines(&styled, w, &fp, &cp));
+            i += 1;
+            continue;
+        }
+        if let Some(item_rest) = trimmed
+            .strip_prefix("- ")
+            .or_else(|| trimmed.strip_prefix("* "))
+            .or_else(|| trimmed.strip_prefix("+ "))
+        {
+            let bullet = if level == 0 { "•" } else { "◦" };
+            let styled = render_inline_md(item_rest, &fg(FG_PRIMARY));
+            let fp = format!("{}{}{}{} ", indent_str, fg(ACCENT_AHEAD), bullet, RESET);
+            let cp = format!("{}  ", indent_str);
+            out.extend(wrap_ansi_lines(&styled, w, &fp, &cp));
+            i += 1;
+            continue;
+        }
+        if let Some(caps) = ORDERED_LIST_RE.captures(line) {
+            let num = &caps[2];
+            let item_rest = &caps[3];
+            let styled = render_inline_md(item_rest, &fg(FG_PRIMARY));
+            let fp = format!("{}{}{}.{} ", indent_str, fg(ACCENT_AHEAD), num, RESET);
+            let cp = format!("{}{}", indent_str, " ".repeat(num.len() + 2));
+            out.extend(wrap_ansi_lines(&styled, w, &fp, &cp));
+            i += 1;
+            continue;
+        }
+
+        // 10. Paragraphs (skip lines that are pure HTML wrapper tags)
+        let stripped_html = HTML_TAG_RE.replace_all(trimmed, "").trim().to_string();
+        if stripped_html.is_empty() {
+            i += 1;
+            continue;
+        }
+        let styled = render_inline_md(trimmed, &fg(FG_PRIMARY));
+        out.extend(wrap_ansi_lines(&styled, w, "", ""));
+        i += 1;
+    }
+
+    if out.len() > max_lines {
+        out.truncate(max_lines);
+    }
+    if out.is_empty() {
+        out.push(format!("{}(Archivo vacío){}", fg(FG_MUTED), RESET));
+    }
+    (out, false)
+}
+
 // ── Text / Code & Directory previews ────────────────────────────────────────
 static TEX_CMD_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(\\[A-Za-z@]+)").unwrap());
 static IDENT_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b([A-Za-z_][A-Za-z0-9_]*)\b").unwrap());
@@ -908,4 +1876,68 @@ pub fn build_dir_preview(
         lines.push(format!("  {}(Carpeta vacía){}", fg(FG_FAINT), RESET));
     }
     lines
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_is_md_ext() {
+        assert!(is_md_ext(".md"));
+        assert!(is_md_ext(".markdown"));
+        assert!(!is_md_ext(".tex"));
+        assert!(!is_md_ext(".txt"));
+    }
+
+    #[test]
+    fn test_render_markdown_preview_rich() {
+        let seq = QL_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let md_path =
+            ensure_cache_dir().join(format!("test_md_ansi_{}_{}.md", std::process::id(), seq));
+        let content = "\
+---
+title: Nota de Física
+date: 2026-12-26
+---
+
+# Título Principal
+
+## Sección con Matemáticas
+
+Texto en **negrita** con `código`, enlace [docs](https://example.com) y $E = mc^2$.
+
+- [x] Hecho
+- [ ] Pendiente
+
+| Variable | Valor |
+|---|---|
+| $c$ | $3\\times 10^8$ |
+
+```rust
+fn main() { println!(\"ok\"); }
+```
+";
+        fs::write(&md_path, content).expect("write temp md");
+        let pdf_sibling = sibling_pdf(&md_path);
+        let (lines, is_bin) = render_markdown_preview(&md_path, 60, 200);
+        let _ = fs::remove_file(&md_path);
+
+        assert!(!is_bin);
+        assert!(!lines.is_empty());
+        assert!(!pdf_sibling.exists(), "must NOT compile a PDF file");
+
+        let joined = lines.join("\n");
+        assert!(joined.contains("Nota de Física"));
+        assert!(joined.contains('━'));
+        assert!(joined.contains('☑'));
+        assert!(joined.contains('☐'));
+        assert!(joined.contains('┌'));
+        assert!(joined.contains("╭─"));
+        assert!(joined.contains('²'));
+        assert!(joined.contains("×"));
+        assert!(joined.contains("docs"));
+        assert!(!joined.contains("**negrita**"));
+        assert!(!joined.contains("title: Nota"));
+    }
 }

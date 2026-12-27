@@ -715,6 +715,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "sequoia-live"
+version = "1.0.0"
+dependencies = [
+ "base64 0.22.1",
+ "chrono",
+ "libc",
+ "regex",
+ "sequoia-core",
+ "serde",
+ "serde_json",
+ "sha1",
+ "signal-hook",
+ "unicode-width",
+]
+
+[[package]]
 name = "sequoia-lock"
 version = "1.0.0"
 dependencies = [
