@@ -2,15 +2,20 @@ use regex::Regex;
 use sequoia_core::config::{cache_dir, home_dir};
 use sequoia_core::macos::{enriched_path, run_command_timeout};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{json, Value};
 use sha1::{Digest, Sha1};
-use std::fs;
-use std::io::Write;
+use std::collections::HashMap;
+use std::fs::{self, File};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+use std::thread;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+#[allow(dead_code)]
 pub const DEFAULT_MPV_SOCK: &str = "/tmp/yt-orb-mpv.sock";
 pub const MAX_CACHE_FILES: usize = 25;
 pub const MAX_CACHE_BYTES: usize = 45 * 1024 * 1024;
@@ -23,11 +28,719 @@ pub fn music_dir() -> PathBuf {
     home_dir().join("Music")
 }
 
+#[allow(dead_code)]
 pub fn mpv_sock() -> String {
     std::env::var("SEQUOIA_YT_MPV_SOCK")
         .ok()
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| DEFAULT_MPV_SOCK.to_string())
+}
+
+pub fn mpv_sock_for_play(play_id: u64) -> String {
+    if let Ok(custom) = std::env::var("SEQUOIA_YT_MPV_SOCK") {
+        if !custom.is_empty() {
+            return custom;
+        }
+    }
+    format!("/tmp/yt-orb-mpv-{}-{}.sock", std::process::id(), play_id)
+}
+
+#[derive(Debug, Clone)]
+pub struct ResolvedStream {
+    pub stream_url: String,
+    pub headers: Vec<(String, String)>,
+    pub id: String,
+    pub title: String,
+    pub channel: String,
+    pub duration: f64,
+    pub is_live: bool,
+    pub webpage_url: String,
+    pub thumbnail: Option<String>,
+    pub content_length: Option<u64>,
+    pub resolved_at: Instant,
+    #[allow(dead_code)]
+    pub quality: String,
+}
+
+const YT_WORKER_SCRIPT: &str = r#"
+import concurrent.futures
+import json
+import os
+import sys
+import threading
+import time
+
+real_out = sys.stdout
+sys.stdout = open(os.devnull, "w")
+
+import yt_dlp
+
+write_lock = threading.Lock()
+tls = threading.local()
+
+def send(obj):
+    line = json.dumps(obj, ensure_ascii=False, separators=(",", ":")) + "\n"
+    with write_lock:
+        try:
+            real_out.write(line)
+            real_out.flush()
+        except Exception:
+            pass
+
+def get_ydl(kind, quality=""):
+    cache = getattr(tls, "ydls", None)
+    if cache is None:
+        cache = {}
+        tls.ydls = cache
+    key = (kind, quality)
+    ydl = cache.get(key)
+    if ydl is not None:
+        return ydl
+    if kind == "resolve":
+        if quality == "fast":
+            fmt = "bestaudio[abr<=128][acodec=opus]/bestaudio[abr<=128]/bestaudio[ext=m4a]/bestaudio/best"
+        else:
+            fmt = "bestaudio[acodec=opus]/bestaudio[ext=webm]/bestaudio[ext=m4a]/bestaudio/best"
+        opts = {
+            "quiet": True,
+            "no_warnings": True,
+            "noplaylist": True,
+            "noprogress": True,
+            "format": fmt,
+            "extractor_args": {
+                "youtube": {
+                    "player_client": ["visionos"],
+                    "skip": ["hls", "dash", "translated_subs"],
+                }
+            },
+        }
+    elif kind == "search":
+        opts = {
+            "quiet": True,
+            "no_warnings": True,
+            "extract_flat": "in_playlist",
+            "skip_download": True,
+            "nocheckcertificate": True,
+        }
+    else:
+        opts = {
+            "quiet": True,
+            "no_warnings": True,
+            "extract_flat": "in_playlist",
+            "skip_download": True,
+            "nocheckcertificate": True,
+            "playlistend": 25,
+        }
+    ydl = yt_dlp.YoutubeDL(opts)
+    cache[key] = ydl
+    return ydl
+
+def yt_thumb(vid):
+    if isinstance(vid, str) and len(vid) == 11 and all(c.isalnum() or c in "-_" for c in vid):
+        return f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg"
+    return None
+
+def handle_resolve(req):
+    url = str(req.get("url") or "").strip()
+    quality = "fast" if req.get("quality") == "fast" else "hifi"
+    ydl = get_ydl("resolve", quality)
+    info = ydl.extract_info(url, download=False)
+    if not isinstance(info, dict):
+        return {"ok": False, "fallback": True, "error": "empty info"}
+    if info.get("is_live"):
+        return {"ok": False, "fallback": True, "error": "live stream"}
+    proto = str(info.get("protocol") or "").lower()
+    stream_url = str(info.get("url") or "")
+    if not stream_url or proto not in ("http", "https"):
+        return {"ok": False, "fallback": True, "error": f"unsupported proto: {proto}"}
+    avail = info.get("available_at")
+    try:
+        if avail is not None and float(avail) - time.time() > 2.0:
+            return {"ok": False, "fallback": True, "error": "delayed stream"}
+    except Exception:
+        pass
+    raw_headers = info.get("http_headers") or {}
+    headers = []
+    if isinstance(raw_headers, dict):
+        for k, v in raw_headers.items():
+            if k is not None and v is not None:
+                headers.append([str(k), str(v)])
+    vid = str(info.get("id") or "")
+    webpage = str(info.get("webpage_url") or url)
+    if vid and not webpage.startswith("http"):
+        webpage = f"https://www.youtube.com/watch?v={vid}"
+    dur = info.get("duration")
+    try:
+        duration = max(0.0, float(dur)) if dur is not None else 0.0
+    except Exception:
+        duration = 0.0
+    cl = info.get("filesize") or info.get("filesize_approx")
+    try:
+        content_length = int(cl) if cl is not None and int(cl) > 0 else None
+    except Exception:
+        content_length = None
+    thumb = info.get("thumbnail")
+    thumb = str(thumb) if isinstance(thumb, str) and thumb else yt_thumb(vid)
+    return {
+        "ok": True,
+        "stream_url": stream_url,
+        "headers": headers,
+        "id": vid or webpage,
+        "title": str(info.get("title") or "Sin título"),
+        "channel": str(info.get("channel") or info.get("uploader") or "YouTube"),
+        "duration": duration,
+        "is_live": False,
+        "webpage_url": webpage,
+        "thumbnail": thumb,
+        "content_length": content_length,
+        "quality": quality,
+    }
+
+def handle_search(req):
+    query = str(req.get("query") or "").strip()
+    try:
+        limit = max(1, min(20, int(req.get("limit") or 6)))
+    except Exception:
+        limit = 6
+    ydl = get_ydl("search")
+    info = ydl.extract_info(f"ytsearch{limit}:{query}", download=False)
+    entries = (info or {}).get("entries") or []
+    items = []
+    for raw in entries:
+        if not isinstance(raw, dict):
+            continue
+        vid = str(raw.get("id") or "")
+        item_url = str(raw.get("webpage_url") or raw.get("url") or "")
+        if vid and not item_url.startswith("http"):
+            item_url = f"https://www.youtube.com/watch?v={vid}"
+        elif not item_url.startswith("http"):
+            continue
+        dur = raw.get("duration")
+        try:
+            duration = max(0.0, float(dur)) if dur is not None else 0.0
+        except Exception:
+            duration = 0.0
+        thumb = None
+        thumbs = raw.get("thumbnails")
+        if isinstance(thumbs, list) and thumbs:
+            last = thumbs[-1]
+            if isinstance(last, dict) and isinstance(last.get("url"), str):
+                thumb = last["url"]
+        if not thumb:
+            thumb = yt_thumb(vid)
+        items.append({
+            "id": vid or item_url,
+            "title": str(raw.get("title") or "Sin título"),
+            "channel": str(raw.get("channel") or raw.get("uploader") or "YouTube"),
+            "duration": duration,
+            "url": item_url,
+            "thumbnail": thumb,
+        })
+        if len(items) >= limit:
+            break
+    return {"ok": True, "items": items}
+
+def handle_playlist(req):
+    url = str(req.get("url") or "").strip()
+    try:
+        limit = max(1, min(100, int(req.get("limit") or 25)))
+    except Exception:
+        limit = 25
+    ydl = get_ydl("playlist")
+    ydl.params["playlistend"] = limit
+    info = ydl.extract_info(url, download=False)
+    entries = (info or {}).get("entries") or []
+    items = []
+    for raw in entries:
+        if not isinstance(raw, dict):
+            continue
+        vid = str(raw.get("id") or "")
+        item_url = str(raw.get("webpage_url") or raw.get("url") or "")
+        if vid and not item_url.startswith("http"):
+            item_url = f"https://www.youtube.com/watch?v={vid}"
+        elif not item_url.startswith("http"):
+            continue
+        title = str(raw.get("title") or "Sin título")
+        if title in ("[Deleted video]", "[Private video]"):
+            continue
+        dur = raw.get("duration")
+        try:
+            duration = max(0.0, float(dur)) if dur is not None else 0.0
+        except Exception:
+            duration = 0.0
+        items.append({
+            "id": vid or item_url,
+            "title": title,
+            "channel": str(raw.get("channel") or raw.get("uploader") or "YouTube"),
+            "duration": duration,
+            "url": item_url,
+            "thumbnail": yt_thumb(vid),
+        })
+        if len(items) >= limit:
+            break
+    return {"ok": True, "items": items}
+
+def process_req(req):
+    req_id = req.get("req_id")
+    op = req.get("op")
+    try:
+        if op == "resolve":
+            res = handle_resolve(req)
+        elif op == "search":
+            res = handle_search(req)
+        elif op == "playlist":
+            res = handle_playlist(req)
+        elif op == "ping":
+            res = {"ok": True}
+        else:
+            res = {"ok": False, "error": f"unknown op: {op}"}
+    except Exception as exc:
+        res = {"ok": False, "fallback": True, "error": str(exc)[:240]}
+    res["req_id"] = req_id
+    send(res)
+
+pool = concurrent.futures.ThreadPoolExecutor(max_workers=3)
+try:
+    for line in sys.stdin:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            req = json.loads(line)
+        except Exception:
+            continue
+        if isinstance(req, dict):
+            pool.submit(process_req, req)
+finally:
+    pool.shutdown(wait=False)
+"#;
+
+fn find_in_path(bin_name: &str, path_env: &str) -> Option<PathBuf> {
+    for dir in path_env.split(':') {
+        if dir.is_empty() {
+            continue;
+        }
+        let cand = Path::new(dir).join(bin_name);
+        if cand.is_file() {
+            return Some(cand);
+        }
+    }
+    None
+}
+
+pub fn discover_ytdlp_python() -> Option<PathBuf> {
+    let path_env = enriched_path();
+    let ytdlp_bin = find_in_path("yt-dlp", &path_env)?;
+    let mut fp = File::open(&ytdlp_bin).ok()?;
+    let mut buf = [0u8; 512];
+    let n = fp.read(&mut buf).ok()?;
+    let first_line = String::from_utf8_lossy(&buf[..n])
+        .lines()
+        .next()?
+        .trim()
+        .to_string();
+    let shebang = first_line.strip_prefix("#!")?.trim();
+    let mut parts = shebang.split_whitespace();
+    let first = parts.next()?;
+    let interp = if first == "/usr/bin/env" {
+        let cmd = parts.find(|p| !p.starts_with('-'))?;
+        find_in_path(cmd, &path_env)?
+    } else {
+        PathBuf::from(first)
+    };
+    if interp.is_file() {
+        Some(interp)
+    } else {
+        None
+    }
+}
+
+type PendingWaiter = Arc<(Mutex<Option<Value>>, Condvar)>;
+type PendingMap = Arc<Mutex<HashMap<u64, PendingWaiter>>>;
+
+struct WorkerHandle {
+    stdin: ChildStdin,
+    child: Child,
+    pending: PendingMap,
+    last_used: Instant,
+}
+
+pub struct YtWorker {
+    inner: Mutex<Option<WorkerHandle>>,
+    next_id: AtomicU64,
+}
+
+impl YtWorker {
+    pub fn new() -> Self {
+        Self {
+            inner: Mutex::new(None),
+            next_id: AtomicU64::new(1),
+        }
+    }
+
+    fn spawn_handle() -> Result<WorkerHandle, String> {
+        let python = discover_ytdlp_python()
+            .ok_or_else(|| "No se encontró el intérprete Python de yt-dlp".to_string())?;
+        let mut child = Command::new(&python)
+            .env("PATH", enriched_path())
+            .args(["-u", "-c", YT_WORKER_SCRIPT])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| format!("Error iniciando YtWorker ({}): {}", python.display(), e))?;
+        let stdin = child
+            .stdin
+            .take()
+            .ok_or_else(|| "No se pudo abrir stdin de YtWorker".to_string())?;
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| "No se pudo abrir stdout de YtWorker".to_string())?;
+
+        let pending: PendingMap = Arc::new(Mutex::new(HashMap::new()));
+        let pending_reader = Arc::clone(&pending);
+        thread::spawn(move || {
+            let reader = BufReader::new(stdout);
+            for line in reader.lines() {
+                let Ok(line) = line else {
+                    break;
+                };
+                let trimmed = line.trim();
+                if trimmed.is_empty() {
+                    continue;
+                }
+                let Ok(val) = serde_json::from_str::<Value>(trimmed) else {
+                    continue;
+                };
+                if let Some(req_id) = val.get("req_id").and_then(|v| v.as_u64()) {
+                    if let Some(waiter) = pending_reader.lock().unwrap().remove(&req_id) {
+                        let (lock, cv) = &*waiter;
+                        *lock.lock().unwrap() = Some(val);
+                        cv.notify_all();
+                    }
+                }
+            }
+            // EOF: wake any remaining waiters so callers fail fast instead of hanging.
+            let leftovers: Vec<PendingWaiter> =
+                pending_reader.lock().unwrap().drain().map(|(_, v)| v).collect();
+            for waiter in leftovers {
+                let (_, cv) = &*waiter;
+                cv.notify_all();
+            }
+        });
+
+        Ok(WorkerHandle {
+            stdin,
+            child,
+            pending,
+            last_used: Instant::now(),
+        })
+    }
+
+    pub fn warm(&self) {
+        let mut guard = self.inner.lock().unwrap();
+        let need_spawn = match guard.as_mut() {
+            Some(h) => h.child.try_wait().ok().flatten().is_some(),
+            None => true,
+        };
+        if need_spawn {
+            if let Some(old) = guard.take() {
+                drop(old.stdin);
+                let mut c = Some(old.child);
+                terminate_child(&mut c);
+            }
+            if let Ok(h) = Self::spawn_handle() {
+                *guard = Some(h);
+            }
+        }
+    }
+
+    pub fn request(&self, mut payload: Value, timeout: Duration) -> Result<Value, String> {
+        let req_id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        payload["req_id"] = json!(req_id);
+        let line = format!("{}\n", serde_json::to_string(&payload).map_err(|e| e.to_string())?);
+
+        let waiter: PendingWaiter = Arc::new((Mutex::new(None), Condvar::new()));
+        let pending_ref = {
+            let mut guard = self.inner.lock().unwrap();
+            let alive = match guard.as_mut() {
+                Some(h) => h.child.try_wait().ok().flatten().is_none(),
+                None => false,
+            };
+            if !alive {
+                if let Some(old) = guard.take() {
+                    drop(old.stdin);
+                    let mut c = Some(old.child);
+                    terminate_child(&mut c);
+                }
+                *guard = Some(Self::spawn_handle()?);
+            }
+            let h = guard.as_mut().unwrap();
+            h.last_used = Instant::now();
+            h.pending
+                .lock()
+                .unwrap()
+                .insert(req_id, Arc::clone(&waiter));
+            if let Err(e) = h.stdin.write_all(line.as_bytes()).and_then(|_| h.stdin.flush()) {
+                h.pending.lock().unwrap().remove(&req_id);
+                let old = guard.take().unwrap();
+                drop(old.stdin);
+                let mut c = Some(old.child);
+                terminate_child(&mut c);
+                return Err(format!("Error enviando comando a YtWorker: {}", e));
+            }
+            Arc::clone(&h.pending)
+        };
+
+        let (lock, cv) = &*waiter;
+        let deadline = Instant::now() + timeout;
+        let mut res_opt = lock.lock().unwrap();
+        while res_opt.is_none() {
+            let rem = deadline.saturating_duration_since(Instant::now());
+            if rem.is_zero() {
+                pending_ref.lock().unwrap().remove(&req_id);
+                return Err("Timeout esperando respuesta de YtWorker".to_string());
+            }
+            let (g, _) = cv.wait_timeout(res_opt, rem).unwrap();
+            res_opt = g;
+            if res_opt.is_none() && !pending_ref.lock().unwrap().contains_key(&req_id) {
+                // Worker exited and drained pending waiters.
+                drop(res_opt);
+                let mut guard = self.inner.lock().unwrap();
+                if let Some(h) = guard.as_ref() {
+                    if Arc::ptr_eq(&h.pending, &pending_ref) {
+                        let old = guard.take().unwrap();
+                        drop(old.stdin);
+                        let mut c = Some(old.child);
+                        terminate_child(&mut c);
+                    }
+                }
+                return Err("YtWorker terminó inesperadamente".to_string());
+            }
+        }
+
+        if let Some(h) = self.inner.lock().unwrap().as_mut() {
+            h.last_used = Instant::now();
+        }
+        Ok(res_opt.take().unwrap())
+    }
+
+    pub fn resolve(&self, url: &str, quality: &str) -> Result<ResolvedStream, String> {
+        let q = if quality == "fast" { "fast" } else { "hifi" };
+        let resp = self.request(
+            json!({
+                "op": "resolve",
+                "url": url,
+                "quality": q,
+            }),
+            Duration::from_secs(12),
+        )?;
+        parse_resolved_stream(&resp, url, q)
+    }
+
+    pub fn search(&self, query: &str, limit: usize) -> Result<Vec<TrackItem>, String> {
+        match self.request(
+            json!({
+                "op": "search",
+                "query": query,
+                "limit": limit,
+            }),
+            Duration::from_secs(18),
+        ) {
+            Ok(resp) if resp.get("ok").and_then(|v| v.as_bool()) == Some(true) => {
+                Ok(parse_track_items(&resp, limit))
+            }
+            _ => search_youtube(query),
+        }
+    }
+
+    pub fn fetch_playlist(&self, url: &str, limit: usize) -> Result<Vec<TrackItem>, String> {
+        match self.request(
+            json!({
+                "op": "playlist",
+                "url": url,
+                "limit": limit,
+            }),
+            Duration::from_secs(22),
+        ) {
+            Ok(resp) if resp.get("ok").and_then(|v| v.as_bool()) == Some(true) => {
+                Ok(parse_track_items(&resp, limit))
+            }
+            _ => fetch_youtube_playlist(url, limit),
+        }
+    }
+
+    pub fn reap_if_idle(&self, max_idle: Duration) {
+        let old = {
+            let mut guard = self.inner.lock().unwrap();
+            let should_reap = match guard.as_ref() {
+                Some(h) => {
+                    h.last_used.elapsed() > max_idle && h.pending.lock().unwrap().is_empty()
+                }
+                None => false,
+            };
+            if should_reap {
+                guard.take()
+            } else {
+                None
+            }
+        };
+        if let Some(old) = old {
+            drop(old.stdin);
+            let mut c = Some(old.child);
+            terminate_child(&mut c);
+        }
+    }
+
+    pub fn shutdown(&self) {
+        let old = self.inner.lock().unwrap().take();
+        if let Some(old) = old {
+            drop(old.stdin);
+            let mut c = Some(old.child);
+            terminate_child(&mut c);
+        }
+    }
+}
+
+fn parse_resolved_stream(
+    resp: &Value,
+    fallback_url: &str,
+    quality: &str,
+) -> Result<ResolvedStream, String> {
+    if resp.get("ok").and_then(|v| v.as_bool()) != Some(true) {
+        let err = resp
+            .get("error")
+            .and_then(|v| v.as_str())
+            .unwrap_or("Error resolviendo stream");
+        return Err(err.to_string());
+    }
+    let stream_url = resp
+        .get("stream_url")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "Stream URL vacío".to_string())?
+        .to_string();
+    let mut headers = Vec::new();
+    if let Some(arr) = resp.get("headers").and_then(|v| v.as_array()) {
+        for pair in arr {
+            if let Some(kv) = pair.as_array() {
+                if kv.len() == 2 {
+                    if let (Some(k), Some(v)) = (kv[0].as_str(), kv[1].as_str()) {
+                        headers.push((k.to_string(), v.to_string()));
+                    }
+                }
+            }
+        }
+    }
+    let id = resp
+        .get("id")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| extract_cache_key(fallback_url));
+    let webpage_url = resp
+        .get("webpage_url")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or(fallback_url)
+        .to_string();
+    let thumbnail = resp
+        .get("thumbnail")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string())
+        .or_else(|| youtube_thumbnail(&id));
+
+    Ok(ResolvedStream {
+        stream_url,
+        headers,
+        id,
+        title: resp
+            .get("title")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            .unwrap_or("Sin título")
+            .to_string(),
+        channel: resp
+            .get("channel")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            .unwrap_or("YouTube")
+            .to_string(),
+        duration: resp
+            .get("duration")
+            .and_then(|v| v.as_f64())
+            .unwrap_or(0.0)
+            .max(0.0),
+        is_live: resp
+            .get("is_live")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false),
+        webpage_url,
+        thumbnail,
+        content_length: resp.get("content_length").and_then(|v| v.as_u64()),
+        resolved_at: Instant::now(),
+        quality: quality.to_string(),
+    })
+}
+
+fn parse_track_items(resp: &Value, limit: usize) -> Vec<TrackItem> {
+    let mut items = Vec::new();
+    let Some(arr) = resp.get("items").and_then(|v| v.as_array()) else {
+        return items;
+    };
+    for raw in arr {
+        let url = raw
+            .get("url")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        if url.is_empty() {
+            continue;
+        }
+        let id = raw
+            .get("id")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            .map(|s| s.to_string())
+            .unwrap_or_else(|| extract_cache_key(&url));
+        let thumbnail = raw
+            .get("thumbnail")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            .map(|s| s.to_string())
+            .or_else(|| youtube_thumbnail(&id));
+        items.push(TrackItem {
+            id,
+            title: raw
+                .get("title")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+                .unwrap_or("Sin título")
+                .to_string(),
+            channel: raw
+                .get("channel")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+                .unwrap_or("YouTube")
+                .to_string(),
+            duration: raw
+                .get("duration")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.0)
+                .max(0.0),
+            url,
+            thumbnail,
+            source: "youtube".to_string(),
+            bitrate: None,
+            codec: None,
+        });
+        if items.len() >= limit {
+            break;
+        }
+    }
+    items
 }
 
 fn default_source() -> String {
@@ -204,12 +917,11 @@ pub fn prune_audio_cache() {
     }
 }
 
-pub fn send_mpv_ipc(command: Value) -> bool {
-    let sock = mpv_sock();
-    if !Path::new(&sock).exists() {
+pub fn send_mpv_ipc(sock: &str, command: Value) -> bool {
+    if sock.is_empty() || !Path::new(sock).exists() {
         return false;
     }
-    let Ok(mut stream) = UnixStream::connect(&sock) else {
+    let Ok(mut stream) = UnixStream::connect(sock) else {
         return false;
     };
     let _ = stream.set_write_timeout(Some(Duration::from_millis(350)));
@@ -975,5 +1687,60 @@ mod tests {
         assert_eq!(id, "a5uQMwRMHcs");
         assert_eq!(title, "Daft Punk - Instant Crush");
         assert!(thumb.is_some());
+    }
+
+    #[test]
+    fn test_mpv_sock_for_play_is_distinct() {
+        let prev = std::env::var("SEQUOIA_YT_MPV_SOCK").ok();
+        std::env::remove_var("SEQUOIA_YT_MPV_SOCK");
+        let s1 = mpv_sock_for_play(1);
+        let s2 = mpv_sock_for_play(2);
+        assert_ne!(s1, s2);
+        assert!(s1.contains("-1.sock"));
+        assert!(s2.contains("-2.sock"));
+        if let Some(p) = prev {
+            std::env::set_var("SEQUOIA_YT_MPV_SOCK", p);
+        }
+    }
+
+    #[test]
+    fn test_discover_ytdlp_python() {
+        let py = discover_ytdlp_python();
+        assert!(py.is_some(), "expected discover_ytdlp_python to find yt-dlp's python");
+        assert!(py.unwrap().is_file());
+    }
+
+    #[test]
+    fn test_parse_resolved_stream_and_track_items() {
+        let ok_json = json!({
+            "ok": true,
+            "stream_url": "https://example.com/audio.webm",
+            "headers": [["User-Agent", "TestUA"]],
+            "id": "a5uQMwRMHcs",
+            "title": "Instant Crush",
+            "channel": "Daft Punk",
+            "duration": 337.0,
+            "is_live": false,
+            "webpage_url": "https://www.youtube.com/watch?v=a5uQMwRMHcs",
+            "content_length": 4123456
+        });
+        let rs = parse_resolved_stream(&ok_json, "https://youtu.be/a5uQMwRMHcs", "hifi").unwrap();
+        assert_eq!(rs.stream_url, "https://example.com/audio.webm");
+        assert_eq!(rs.headers, vec![("User-Agent".to_string(), "TestUA".to_string())]);
+        assert_eq!(rs.content_length, Some(4123456));
+        assert!(rs.thumbnail.is_some());
+
+        let err_json = json!({"ok": false, "fallback": true, "error": "live stream"});
+        assert!(parse_resolved_stream(&err_json, "https://youtu.be/abc", "hifi").is_err());
+
+        let list_json = json!({
+            "ok": true,
+            "items": [
+                {"id": "a5uQMwRMHcs", "title": "Instant Crush", "channel": "Daft Punk", "duration": 337, "url": "https://www.youtube.com/watch?v=a5uQMwRMHcs"}
+            ]
+        });
+        let items = parse_track_items(&list_json, 6);
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].id, "a5uQMwRMHcs");
     }
 }

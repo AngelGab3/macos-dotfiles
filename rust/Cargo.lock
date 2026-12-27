@@ -644,6 +644,21 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 
 [[package]]
+name = "sequoia-ada"
+version = "1.0.0"
+dependencies = [
+ "chrono",
+ "libc",
+ "regex",
+ "sequoia-core",
+ "serde",
+ "serde_json",
+ "signal-hook",
+ "unicode-normalization",
+ "ureq",
+]
+
+[[package]]
 name = "sequoia-comandos"
 version = "1.0.0"
 dependencies = [
@@ -670,12 +685,15 @@ dependencies = [
 name = "sequoia-fetch"
 version = "1.0.0"
 dependencies = [
+ "base64 0.22.1",
  "chrono",
  "libc",
  "regex",
  "sequoia-core",
  "serde",
  "serde_json",
+ "sha1",
+ "unicode-normalization",
  "ureq",
 ]
 
@@ -724,6 +742,7 @@ dependencies = [
  "serde_json",
  "sha1",
  "signal-hook",
+ "ureq",
 ]
 
 [[package]]

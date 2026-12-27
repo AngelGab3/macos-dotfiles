@@ -10,18 +10,327 @@ use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use yt::{
     audio_cache_dir, curated_radio_stations, download_track_to_music, extract_cache_key,
-    fetch_metadata, fetch_youtube_playlist, find_downloaded_file_for_id, is_local_audio_path,
-    is_youtube_playlist_url, is_youtube_url, mpv_sock, normalize_url, prune_audio_cache,
-    scan_music_library, search_radio_stations, search_youtube, send_mpv_ipc, terminate_child,
-    youtube_thumbnail, RadioStation, TrackItem, MAX_CACHE_BYTES,
+    fetch_metadata, find_downloaded_file_for_id, is_local_audio_path, is_youtube_playlist_url,
+    is_youtube_url, mpv_sock_for_play, normalize_url, prune_audio_cache, scan_music_library,
+    search_radio_stations, send_mpv_ipc, terminate_child, youtube_thumbnail, RadioStation,
+    ResolvedStream, TrackItem, YtWorker, MAX_CACHE_BYTES,
 };
+
+const STREAM_CACHE_TTL: Duration = Duration::from_secs(20 * 60);
+const STREAM_CACHE_MAX_ENTRIES: usize = 64;
+const WORKER_IDLE_REAP: Duration = Duration::from_secs(10 * 60);
+
+type StreamCacheKey = (String, String);
+type InflightResolve = Arc<(Mutex<Option<Result<ResolvedStream, String>>>, Condvar)>;
+
+fn make_http_agent() -> ureq::Agent {
+    ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(8))
+        .timeout_read(Duration::from_secs(15))
+        .build()
+}
+
+fn spawn_cached_stream_pipeline(
+    mut reader: Box<dyn Read + Send>,
+    expected_len: Option<u64>,
+    ff_stdin: ChildStdin,
+    part_path: PathBuf,
+    cache_file: PathBuf,
+    ctrl: Arc<PlayControl>,
+) {
+    struct DlState {
+        bytes: usize,
+        done: bool,
+        overflow: bool,
+        ok: bool,
+        drained: bool,
+    }
+    let dl_pair = Arc::new((
+        Mutex::new(DlState {
+            bytes: 0,
+            done: false,
+            overflow: false,
+            ok: false,
+            drained: false,
+        }),
+        Condvar::new(),
+    ));
+    let ff_in_arc = Arc::new(Mutex::new(Some(ff_stdin)));
+
+    // Downloader thread: reader -> .part file (up to MAX_CACHE_BYTES), overflow directly to ffmpeg stdin
+    let dl_pair_w = Arc::clone(&dl_pair);
+    let ff_in_w = Arc::clone(&ff_in_arc);
+    let ctrl_w = Arc::clone(&ctrl);
+    let part_w = part_path.clone();
+    let cache_w = cache_file.clone();
+    thread::spawn(move || {
+        let mut total = 0usize;
+        let mut w_fp = File::create(&part_w).ok();
+        let mut buf = [0u8; 32768];
+        let mut overflowed = false;
+        let mut clean_eof = false;
+        while !ctrl_w.is_stopped() {
+            let n = match reader.read(&mut buf) {
+                Ok(0) => {
+                    clean_eof = true;
+                    break;
+                }
+                Ok(n) => n,
+                Err(_) => break,
+            };
+            if !overflowed && total + n <= MAX_CACHE_BYTES {
+                if let Some(ref mut fp) = w_fp {
+                    if fp.write_all(&buf[..n]).is_ok() {
+                        let _ = fp.flush();
+                        total += n;
+                        let (lock, cv) = &*dl_pair_w;
+                        lock.lock().unwrap().bytes = total;
+                        cv.notify_all();
+                        continue;
+                    }
+                }
+            }
+            if !overflowed {
+                overflowed = true;
+                let (lock, cv) = &*dl_pair_w;
+                let mut ds = lock.lock().unwrap();
+                ds.overflow = true;
+                cv.notify_all();
+                while !ctrl_w.is_stopped() && !ds.drained {
+                    let (g, _) = cv.wait_timeout(ds, Duration::from_millis(250)).unwrap();
+                    ds = g;
+                }
+                drop(w_fp.take());
+                let _ = fs::remove_file(&part_w);
+            }
+            let mut fg = ff_in_w.lock().unwrap();
+            if let Some(ref mut stdin) = *fg {
+                if stdin.write_all(&buf[..n]).is_err() {
+                    break;
+                }
+            } else {
+                break;
+            }
+        }
+        drop(w_fp.take());
+        let len_ok = expected_len.map(|el| total as u64 >= el).unwrap_or(true);
+        let should_commit =
+            !ctrl_w.is_stopped() && !overflowed && clean_eof && total > 0 && len_ok && part_w.exists();
+        if should_commit {
+            if fs::rename(&part_w, &cache_w).is_ok() {
+                prune_audio_cache();
+            } else {
+                let _ = fs::remove_file(&part_w);
+            }
+        } else {
+            let _ = fs::remove_file(&part_w);
+        }
+        if overflowed {
+            ff_in_w.lock().unwrap().take();
+        }
+        let (lock, cv) = &*dl_pair_w;
+        let mut ds = lock.lock().unwrap();
+        ds.ok = should_commit;
+        ds.done = true;
+        cv.notify_all();
+    });
+
+    // Feeder thread: .part/.audio file -> ffmpeg stdin
+    let dl_pair_r = Arc::clone(&dl_pair);
+    let ff_in_r = Arc::clone(&ff_in_arc);
+    let ctrl_r = Arc::clone(&ctrl);
+    thread::spawn(move || {
+        let mut offset = 0usize;
+        let mut r_fp: Option<(PathBuf, File)> = None;
+        let mut buf = [0u8; 32768];
+        while !ctrl_r.is_stopped() {
+            let (avail, done, overflow, committed) = {
+                let (lock, cv) = &*dl_pair_r;
+                let mut ds = lock.lock().unwrap();
+                while !ctrl_r.is_stopped() && !ds.done && !ds.overflow && ds.bytes <= offset {
+                    let (g, _) = cv.wait_timeout(ds, Duration::from_millis(250)).unwrap();
+                    ds = g;
+                }
+                (ds.bytes, ds.done, ds.overflow, ds.ok)
+            };
+            if ctrl_r.is_stopped() {
+                break;
+            }
+            if offset < avail {
+                let src_path = if done && committed && cache_file.exists() {
+                    &cache_file
+                } else {
+                    &part_path
+                };
+                let need_open = r_fp.as_ref().map(|(p, _)| p != src_path).unwrap_or(true);
+                if need_open {
+                    r_fp = File::open(src_path).ok().map(|f| (src_path.clone(), f));
+                    if r_fp.is_none() {
+                        if done {
+                            break;
+                        }
+                        continue;
+                    }
+                }
+                if let Some((_, ref mut fp)) = r_fp {
+                    if fp.seek(SeekFrom::Start(offset as u64)).is_err() {
+                        break;
+                    }
+                    let want = (avail - offset).min(buf.len());
+                    match fp.read(&mut buf[..want]) {
+                        Ok(0) => {
+                            if done {
+                                break;
+                            }
+                        }
+                        Ok(n) => {
+                            let mut fg = ff_in_r.lock().unwrap();
+                            if let Some(ref mut stdin) = *fg {
+                                if stdin.write_all(&buf[..n]).is_err() {
+                                    break;
+                                }
+                            } else {
+                                break;
+                            }
+                            offset += n;
+                        }
+                        Err(_) => break,
+                    }
+                }
+            } else if overflow {
+                let (lock, cv) = &*dl_pair_r;
+                lock.lock().unwrap().drained = true;
+                cv.notify_all();
+                return;
+            } else if done {
+                break;
+            }
+        }
+        let (lock, cv) = &*dl_pair_r;
+        let mut ds = lock.lock().unwrap();
+        ds.drained = true;
+        let ov = ds.overflow;
+        cv.notify_all();
+        drop(ds);
+        if !ov {
+            ff_in_r.lock().unwrap().take();
+        }
+    });
+}
+
+fn spawn_ytdlp_cli_stream(
+    url: &str,
+    quality: &str,
+    path_env: &str,
+) -> std::io::Result<Child> {
+    let mut yt_cmd = Command::new("yt-dlp");
+    yt_cmd
+        .env("PATH", path_env)
+        .args(["-q", "--no-warnings", "--no-playlist"]);
+    if quality == "fast" {
+        yt_cmd.args(["-f", "bestaudio[abr<=128]/bestaudio/best"]);
+    } else {
+        yt_cmd.args([
+            "-f",
+            "bestaudio[acodec=opus]/bestaudio[ext=webm]/bestaudio[ext=m4a]/bestaudio/best",
+        ]);
+    }
+    yt_cmd
+        .args(["-o", "-", url])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+}
+
+fn spawn_ffmpeg_pipe(start_pos: f64, is_live: bool, path_env: &str) -> std::io::Result<Child> {
+    let mut ff_args = vec![
+        "-hide_banner".to_string(),
+        "-loglevel".into(),
+        "error".into(),
+        "-probesize".into(),
+        "32768".into(),
+        "-analyzeduration".into(),
+        "150000".into(),
+        "-i".into(),
+        "pipe:0".into(),
+    ];
+    if start_pos > 0.0 && !is_live {
+        ff_args.push("-ss".into());
+        ff_args.push(format!("{:.2}", start_pos));
+    }
+    ff_args.extend([
+        "-vn".into(),
+        "-f".into(),
+        "s16le".into(),
+        "-ac".into(),
+        CHANNELS.to_string(),
+        "-ar".into(),
+        SAMPLE_RATE.to_string(),
+        "pipe:1".into(),
+    ]);
+    Command::new("ffmpeg")
+        .env("PATH", path_env)
+        .args(&ff_args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+}
+
+fn send_sigterm(child: &mut Option<Child>) {
+    if let Some(ref mut p) = child {
+        if p.try_wait().ok().flatten().is_none() {
+            unsafe {
+                libc::kill(p.id() as i32, libc::SIGTERM);
+            }
+        }
+    }
+}
+
+fn terminate_children_parallel(
+    mut yt: Option<Child>,
+    mut ff: Option<Child>,
+    mut mv: Option<Child>,
+    sock: String,
+) {
+    send_sigterm(&mut yt);
+    send_sigterm(&mut ff);
+    send_sigterm(&mut mv);
+    let start = Instant::now();
+    loop {
+        let mut alive = false;
+        for c in [&mut yt, &mut ff, &mut mv] {
+            if let Some(ref mut p) = c {
+                if p.try_wait().ok().flatten().is_none() {
+                    alive = true;
+                }
+            }
+        }
+        if !alive || start.elapsed() >= Duration::from_millis(500) {
+            break;
+        }
+        thread::sleep(Duration::from_millis(25));
+    }
+    for mut c in [yt, ff, mv] {
+        if let Some(ref mut p) = c {
+            if p.try_wait().ok().flatten().is_none() {
+                let _ = p.kill();
+                let _ = p.wait();
+            }
+        }
+    }
+    if !sock.is_empty() {
+        let _ = fs::remove_file(&sock);
+    }
+}
 
 fn json_i64(v: Option<&Value>) -> Option<i64> {
     let val = v?;
@@ -233,6 +542,8 @@ struct DaemonState {
     energy: f64,
     play_id: u64,
     control: Arc<PlayControl>,
+    active_mpv_sock: String,
+    next_shuffle_index: Option<usize>,
     ytdlp_proc: Option<Child>,
     ffmpeg_proc: Option<Child>,
     mpv_proc: Option<Child>,
@@ -305,6 +616,9 @@ struct YouTubeAudioDaemon {
     state: Mutex<DaemonState>,
     hub: EventHub,
     rng_seed: AtomicU64,
+    yt_worker: Arc<YtWorker>,
+    stream_cache: Mutex<HashMap<StreamCacheKey, ResolvedStream>>,
+    inflight_resolves: Mutex<HashMap<StreamCacheKey, InflightResolve>>,
 }
 
 impl YouTubeAudioDaemon {
@@ -340,6 +654,8 @@ impl YouTubeAudioDaemon {
             energy: 0.0,
             play_id: 0,
             control: PlayControl::new(),
+            active_mpv_sock: String::new(),
+            next_shuffle_index: None,
             ytdlp_proc: None,
             ffmpeg_proc: None,
             mpv_proc: None,
@@ -349,11 +665,36 @@ impl YouTubeAudioDaemon {
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_nanos() as u64)
             .unwrap_or(42);
-        Arc::new(Self {
+        let daemon = Arc::new(Self {
             state: Mutex::new(st),
             hub: EventHub::new(),
             rng_seed: AtomicU64::new(seed),
-        })
+            yt_worker: Arc::new(YtWorker::new()),
+            stream_cache: Mutex::new(HashMap::new()),
+            inflight_resolves: Mutex::new(HashMap::new()),
+        });
+
+        // Pre-warm the single persistent Python worker asynchronously so the first play/search is fast.
+        let worker_warm = Arc::clone(&daemon.yt_worker);
+        thread::spawn(move || worker_warm.warm());
+
+        // Reap the worker if completely idle for 10 minutes to keep memory light on 8 GB M1.
+        let daemon_reap = Arc::downgrade(&daemon);
+        thread::spawn(move || loop {
+            thread::sleep(Duration::from_secs(60));
+            let Some(d) = daemon_reap.upgrade() else {
+                break;
+            };
+            let is_idle = {
+                let st = d.state.lock().unwrap();
+                st.status == "idle" && !st.searching
+            };
+            if is_idle {
+                d.yt_worker.reap_if_idle(WORKER_IDLE_REAP);
+            }
+        });
+
+        daemon
     }
 
     fn sanitize_item(v: &Value) -> Option<TrackItem> {
@@ -478,19 +819,31 @@ impl YouTubeAudioDaemon {
         self.hub.broadcast("state", &snap);
     }
 
-    fn kill_procs(&self) {
-        let (mut yt, mut ff, mut mv) = {
-            let mut st = self.state.lock().unwrap();
-            (
-                st.ytdlp_proc.take(),
-                st.ffmpeg_proc.take(),
-                st.mpv_proc.take(),
-            )
-        };
-        terminate_child(&mut yt);
-        terminate_child(&mut ff);
-        terminate_child(&mut mv);
-        let _ = fs::remove_file(mpv_sock());
+    fn take_procs(&self) -> (Option<Child>, Option<Child>, Option<Child>, String) {
+        let mut st = self.state.lock().unwrap();
+        let yt = st.ytdlp_proc.take();
+        let ff = st.ffmpeg_proc.take();
+        let mv = st.mpv_proc.take();
+        let sock = std::mem::take(&mut st.active_mpv_sock);
+        (yt, ff, mv, sock)
+    }
+
+    fn kill_procs_async(&self) {
+        let (mut yt, mut ff, mut mv, sock) = self.take_procs();
+        if yt.is_none() && ff.is_none() && mv.is_none() && sock.is_empty() {
+            return;
+        }
+        send_sigterm(&mut yt);
+        send_sigterm(&mut ff);
+        send_sigterm(&mut mv);
+        thread::spawn(move || {
+            terminate_children_parallel(yt, ff, mv, sock);
+        });
+    }
+
+    fn kill_procs_sync(&self) {
+        let (yt, ff, mv, sock) = self.take_procs();
+        terminate_children_parallel(yt, ff, mv, sock);
     }
 
     fn shutdown(&self) {
@@ -499,7 +852,105 @@ impl YouTubeAudioDaemon {
             st.play_id += 1;
             st.control.request_stop();
         }
-        self.kill_procs();
+        self.kill_procs_sync();
+        self.yt_worker.shutdown();
+    }
+
+    fn resolve_stream_cached(&self, url: &str, quality: &str) -> Result<ResolvedStream, String> {
+        let q = if quality == "fast" { "fast" } else { "hifi" };
+        let key: StreamCacheKey = (extract_cache_key(url), q.to_string());
+
+        {
+            let mut cache = self.stream_cache.lock().unwrap();
+            cache.retain(|_, v| v.resolved_at.elapsed() < STREAM_CACHE_TTL);
+            if let Some(hit) = cache.get(&key) {
+                return Ok(hit.clone());
+            }
+        }
+
+        let (waiter, is_leader) = {
+            let mut inflight = self.inflight_resolves.lock().unwrap();
+            if let Some(existing) = inflight.get(&key) {
+                (Arc::clone(existing), false)
+            } else {
+                let w: InflightResolve = Arc::new((Mutex::new(None), Condvar::new()));
+                inflight.insert(key.clone(), Arc::clone(&w));
+                (w, true)
+            }
+        };
+
+        if !is_leader {
+            let (lock, cv) = &*waiter;
+            let deadline = Instant::now() + Duration::from_secs(12);
+            let mut guard = lock.lock().unwrap();
+            while guard.is_none() {
+                let rem = deadline.saturating_duration_since(Instant::now());
+                if rem.is_zero() {
+                    return Err("Timeout esperando resolución en curso".to_string());
+                }
+                let (g, _) = cv.wait_timeout(guard, rem).unwrap();
+                guard = g;
+            }
+            return guard
+                .clone()
+                .unwrap_or_else(|| Err("Resolución en curso fallida".to_string()));
+        }
+
+        let result = self.yt_worker.resolve(url, q);
+        if let Ok(ref rs) = result {
+            let mut cache = self.stream_cache.lock().unwrap();
+            cache.retain(|_, v| v.resolved_at.elapsed() < STREAM_CACHE_TTL);
+            if cache.len() >= STREAM_CACHE_MAX_ENTRIES {
+                if let Some(oldest_key) = cache
+                    .iter()
+                    .min_by_key(|(_, v)| v.resolved_at)
+                    .map(|(k, _)| k.clone())
+                {
+                    cache.remove(&oldest_key);
+                }
+            }
+            cache.insert(key.clone(), rs.clone());
+        }
+
+        {
+            let mut inflight = self.inflight_resolves.lock().unwrap();
+            inflight.remove(&key);
+        }
+        {
+            let (lock, cv) = &*waiter;
+            *lock.lock().unwrap() = Some(result.clone());
+            cv.notify_all();
+        }
+        result
+    }
+
+    fn invalidate_stream_cache(&self, url: &str, quality: &str) {
+        let q = if quality == "fast" { "fast" } else { "hifi" };
+        let key: StreamCacheKey = (extract_cache_key(url), q.to_string());
+        self.stream_cache.lock().unwrap().remove(&key);
+    }
+
+    fn pre_resolve_results(self: &Arc<Self>, results: Vec<TrackItem>, quality: String, seq: u64) {
+        let daemon = Arc::clone(self);
+        thread::spawn(move || {
+            for item in results.into_iter().take(2) {
+                if daemon.state.lock().unwrap().search_seq != seq {
+                    break;
+                }
+                if item.source != "youtube" {
+                    continue;
+                }
+                let key = extract_cache_key(&item.url);
+                if find_downloaded_file_for_id(&key).is_some() {
+                    continue;
+                }
+                let cached = audio_cache_dir().join(format!("{}.audio", key));
+                if cached.is_file() && fs::metadata(&cached).map(|m| m.len() > 0).unwrap_or(false) {
+                    continue;
+                }
+                let _ = daemon.resolve_stream_cached(&item.url, &quality);
+            }
+        });
     }
 
     fn next_rand(&self, bound: usize) -> usize {
@@ -531,7 +982,7 @@ impl YouTubeAudioDaemon {
             }
             self.broadcast_state();
 
-            return match fetch_youtube_playlist(&url, 25) {
+            return match self.yt_worker.fetch_playlist(&url, 25) {
                 Ok(items) if !items.is_empty() => {
                     let count = items.len();
                     let (first_track, first_idx) = {
@@ -608,9 +1059,9 @@ impl YouTubeAudioDaemon {
         }
         self.broadcast_state();
 
-        match search_youtube(q) {
+        match self.yt_worker.search(q, 6) {
             Ok(results) => {
-                {
+                let (seq, quality) = {
                     let mut st = self.state.lock().unwrap();
                     st.searching = false;
                     st.results = results.clone();
@@ -620,8 +1071,12 @@ impl YouTubeAudioDaemon {
                     } else {
                         None
                     };
-                }
+                    (st.search_seq, st.quality.clone())
+                };
                 self.broadcast_state();
+                if !results.is_empty() {
+                    self.pre_resolve_results(results.clone(), quality, seq);
+                }
                 json!({"mode": "results", "results": results, "state": self.snapshot()})
             }
             Err(e) => {
@@ -779,7 +1234,7 @@ impl YouTubeAudioDaemon {
             pid
         };
         self.broadcast_state();
-        self.kill_procs();
+        self.kill_procs_async();
 
         let ctrl = {
             let mut st = self.state.lock().unwrap();
@@ -838,16 +1293,35 @@ impl YouTubeAudioDaemon {
     fn maybe_prefetch_next(self: &Arc<Self>, play_id: u64) {
         let (next_item, quality) = {
             let mut st = self.state.lock().unwrap();
-            if st.play_id != play_id || st.shuffle || st.playlist.is_empty() {
+            if st.play_id != play_id || st.playlist.is_empty() {
                 return;
             }
-            let nxt_idx = st.playlist_index + 1;
-            let nxt = if nxt_idx >= 0 && (nxt_idx as usize) < st.playlist.len() {
-                st.playlist[nxt_idx as usize].clone()
-            } else if st.loop_mode && !st.playlist.is_empty() && st.playlist_index >= 0 {
-                st.playlist[0].clone()
+            let nxt = if st.shuffle {
+                let n = st.playlist.len();
+                if n <= 1 {
+                    return;
+                }
+                let chosen = match st.next_shuffle_index {
+                    Some(i) if i < n && i as i64 != st.playlist_index => i,
+                    _ => {
+                        let choices: Vec<usize> = (0..n)
+                            .filter(|&i| i as i64 != st.playlist_index)
+                            .collect();
+                        let pick = choices[self.next_rand(choices.len())];
+                        st.next_shuffle_index = Some(pick);
+                        pick
+                    }
+                };
+                st.playlist[chosen].clone()
             } else {
-                return;
+                let nxt_idx = st.playlist_index + 1;
+                if nxt_idx >= 0 && (nxt_idx as usize) < st.playlist.len() {
+                    st.playlist[nxt_idx as usize].clone()
+                } else if st.loop_mode && !st.playlist.is_empty() && st.playlist_index >= 0 {
+                    st.playlist[0].clone()
+                } else {
+                    return;
+                }
             };
             if nxt.source != "youtube" {
                 return;
@@ -873,36 +1347,105 @@ impl YouTubeAudioDaemon {
             let key = extract_cache_key(&next_item.url);
             let part = dir.join(format!("{}.pre.part", key));
             let final_path = dir.join(format!("{}.audio", key));
-            let mut cmd = Command::new("yt-dlp");
-            cmd.env("PATH", enriched_path())
-                .args(["-q", "--no-warnings", "--no-playlist"]);
-            if quality == "fast" {
-                cmd.args([
-                    "--extractor-args",
-                    "youtube:player_client=android",
-                    "-f",
-                    "bestaudio/best",
-                ]);
-            } else {
-                cmd.args([
-                    "-f",
-                    "bestaudio[acodec=opus]/bestaudio[ext=webm]/bestaudio[ext=m4a]/bestaudio/best",
-                ]);
+
+            // Fast path: resolve via warm YtWorker and download directly with ureq.
+            let mut fast_ok = false;
+            if let Ok(resolved) = daemon.resolve_stream_cached(&next_item.url, &quality) {
+                if !resolved.is_live {
+                    let agent = make_http_agent();
+                    let mut req = agent.get(&resolved.stream_url);
+                    for (k, v) in &resolved.headers {
+                        req = req.set(k, v);
+                    }
+                    if let Ok(resp) = req.call() {
+                        if resp.status() == 200 || resp.status() == 206 {
+                            let expected_len = resp
+                                .header("content-length")
+                                .and_then(|s| s.parse::<u64>().ok())
+                                .or(resolved.content_length);
+                            let within_limit = expected_len
+                                .map(|el| el <= MAX_CACHE_BYTES as u64)
+                                .unwrap_or(true);
+                            if within_limit {
+                                let mut reader = resp.into_reader();
+                                let mut total = 0usize;
+                                let mut overflow = false;
+                                let mut clean_eof = false;
+                                if let Ok(mut fp) = File::create(&part) {
+                                    let mut buf = [0u8; 32768];
+                                    loop {
+                                        match reader.read(&mut buf) {
+                                            Ok(0) => {
+                                                clean_eof = true;
+                                                break;
+                                            }
+                                            Ok(n) => {
+                                                if total + n > MAX_CACHE_BYTES {
+                                                    overflow = true;
+                                                    break;
+                                                }
+                                                if fp.write_all(&buf[..n]).is_err() {
+                                                    break;
+                                                }
+                                                total += n;
+                                            }
+                                            Err(_) => break,
+                                        }
+                                    }
+                                    let _ = fp.flush();
+                                }
+                                let len_ok =
+                                    expected_len.map(|el| total as u64 >= el).unwrap_or(true);
+                                if clean_eof && !overflow && total > 0 && len_ok {
+                                    if fs::rename(&part, &final_path).is_ok() {
+                                        prune_audio_cache();
+                                        fast_ok = true;
+                                    } else {
+                                        let _ = fs::remove_file(&part);
+                                    }
+                                } else {
+                                    let _ = fs::remove_file(&part);
+                                }
+                            }
+                        } else if matches!(resp.status(), 403 | 410) {
+                            daemon.invalidate_stream_cache(&next_item.url, &quality);
+                        }
+                    } else {
+                        daemon.invalidate_stream_cache(&next_item.url, &quality);
+                    }
+                }
             }
-            cmd.args(["-o", &part.to_string_lossy(), &next_item.url]);
-            let ok = cmd.status().map(|s| s.success()).unwrap_or(false);
-            if ok
-                && part.is_file()
-                && fs::metadata(&part).map(|m| m.len() > 0 && m.len() <= MAX_CACHE_BYTES as u64).unwrap_or(false)
-            {
-                if fs::rename(&part, &final_path).is_ok() {
-                    prune_audio_cache();
+
+            if !fast_ok {
+                let mut cmd = Command::new("yt-dlp");
+                cmd.env("PATH", enriched_path())
+                    .args(["-q", "--no-warnings", "--no-playlist"]);
+                if quality == "fast" {
+                    cmd.args(["-f", "bestaudio[abr<=128]/bestaudio/best"]);
+                } else {
+                    cmd.args([
+                        "-f",
+                        "bestaudio[acodec=opus]/bestaudio[ext=webm]/bestaudio[ext=m4a]/bestaudio/best",
+                    ]);
+                }
+                cmd.args(["-o", &part.to_string_lossy(), &next_item.url]);
+                let ok = cmd.status().map(|s| s.success()).unwrap_or(false);
+                if ok
+                    && part.is_file()
+                    && fs::metadata(&part)
+                        .map(|m| m.len() > 0 && m.len() <= MAX_CACHE_BYTES as u64)
+                        .unwrap_or(false)
+                {
+                    if fs::rename(&part, &final_path).is_ok() {
+                        prune_audio_cache();
+                    } else {
+                        let _ = fs::remove_file(&part);
+                    }
                 } else {
                     let _ = fs::remove_file(&part);
                 }
-            } else {
-                let _ = fs::remove_file(&part);
             }
+
             daemon.state.lock().unwrap().prefetching.remove(&key);
         });
     }
@@ -915,7 +1458,7 @@ impl YouTubeAudioDaemon {
         let cache_dir_path = audio_cache_dir();
         let _ = fs::create_dir_all(&cache_dir_path);
 
-        let (is_live, need_meta, source, quality, track_id) = {
+        let (is_live, mut need_meta, source, quality, track_id) = {
             let st = self.state.lock().unwrap();
             let title = st.track.as_ref().map(|t| t.title.as_str()).unwrap_or("");
             let src = st
@@ -952,14 +1495,15 @@ impl YouTubeAudioDaemon {
             && cache_file.is_file()
             && fs::metadata(&cache_file).map(|m| m.len() > 0).unwrap_or(false);
 
-        if need_meta {
+        if need_meta && (use_cache || local_override.is_some() || is_live) {
             self.spawn_metadata_fetch(play_id, url.clone(), Arc::clone(&ctrl));
+            need_meta = false;
         }
 
         if ctrl.is_stopped() || self.state.lock().unwrap().play_id != play_id {
             return;
         }
-        let sock_path = mpv_sock();
+        let sock_path = mpv_sock_for_play(play_id);
         let _ = fs::remove_file(&sock_path);
 
         let mut ytdlp_child: Option<Child> = None;
@@ -1067,297 +1611,153 @@ impl YouTubeAudioDaemon {
                 ff_stderr_tail = spawn_stderr_drainer(fp.stderr.take());
             }
         } else {
-            let mut yt_cmd = Command::new("yt-dlp");
-            yt_cmd
-                .env("PATH", &path_env)
-                .args(["-q", "--no-warnings", "--no-playlist"]);
-            if quality == "fast" {
-                yt_cmd.args([
-                    "--extractor-args",
-                    "youtube:player_client=android",
-                    "-f",
-                    "bestaudio/best",
-                ]);
-            } else {
-                yt_cmd.args([
-                    "-f",
-                    "bestaudio[acodec=opus]/bestaudio[ext=webm]/bestaudio[ext=m4a]/bestaudio/best",
-                ]);
-            }
-            let yt = yt_cmd
-                .args(["-o", "-", &url])
-                .stdin(Stdio::null())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .spawn();
-
-            let mut ff_args = vec![
-                "-hide_banner".to_string(),
-                "-loglevel".into(),
-                "error".into(),
-                "-probesize".into(),
-                "32768".into(),
-                "-analyzeduration".into(),
-                "150000".into(),
-                "-i".into(),
-                "pipe:0".into(),
-            ];
-            if start_pos > 0.0 && !is_live {
-                ff_args.push("-ss".into());
-                ff_args.push(format!("{:.2}", start_pos));
-            }
-            ff_args.extend([
-                "-vn".into(),
-                "-f".into(),
-                "s16le".into(),
-                "-ac".into(),
-                CHANNELS.to_string(),
-                "-ar".into(),
-                SAMPLE_RATE.to_string(),
-                "pipe:1".into(),
-            ]);
-            let ff = Command::new("ffmpeg")
-                .env("PATH", &path_env)
-                .args(&ff_args)
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .spawn();
-
-            let (Ok(mut yt_p), Ok(mut ff_p)) = (yt, ff) else {
-                let mut st = self.state.lock().unwrap();
-                if st.play_id == play_id && !ctrl.is_stopped() {
-                    st.status = "error".to_string();
-                    st.error = Some("No se pudo iniciar yt-dlp o ffmpeg".to_string());
-                    st.zero_viz();
-                }
-                drop(st);
-                self.broadcast_state();
-                return;
-            };
-
-            let yt_stdout = yt_p.stdout.take().unwrap();
-            yt_stderr_tail = spawn_stderr_drainer(yt_p.stderr.take());
-            let ff_stdin = ff_p.stdin.take().unwrap();
-            ff_stderr_tail = spawn_stderr_drainer(ff_p.stderr.take());
-
+            // Fast path: warm YtWorker (visionos, no ad-sleep, no deno JS) + direct ureq HTTP stream.
+            let mut fast_ff: Option<Child> = None;
             if !is_live {
-                let part = cache_dir_path
-                    .join(format!("{}.{}.part", cache_key, play_id));
-                cache_part = Some(part.clone());
-
-                struct DlState {
-                    bytes: usize,
-                    done: bool,
-                    overflow: bool,
-                    ok: bool,
-                    drained: bool,
-                }
-                let dl_pair = Arc::new((
-                    Mutex::new(DlState {
-                        bytes: 0,
-                        done: false,
-                        overflow: false,
-                        ok: false,
-                        drained: false,
-                    }),
-                    Condvar::new(),
-                ));
-                let ff_in_arc = Arc::new(Mutex::new(Some(ff_stdin)));
-
-                // Downloader thread: yt-dlp stdout -> .part file (up to 40MiB), overflow directly to ffmpeg stdin
-                let dl_pair_w = Arc::clone(&dl_pair);
-                let ff_in_w = Arc::clone(&ff_in_arc);
-                let ctrl_w = Arc::clone(&ctrl);
-                let part_w = part.clone();
-                let cache_w = cache_file.clone();
-                thread::spawn(move || {
-                    let mut reader = yt_stdout;
-                    let mut total = 0usize;
-                    let mut w_fp = File::create(&part_w).ok();
-                    let mut buf = [0u8; 32768];
-                    let mut overflowed = false;
-                    while !ctrl_w.is_stopped() {
-                        let n = match reader.read(&mut buf) {
-                            Ok(0) | Err(_) => break,
-                            Ok(n) => n,
+                if let Ok(resolved) = self.resolve_stream_cached(&url, &quality) {
+                    if need_meta {
+                        let updated = {
+                            let mut st = self.state.lock().unwrap();
+                            if st.play_id == play_id && !ctrl.is_stopped() {
+                                st.is_live = resolved.is_live;
+                                if resolved.duration > 0.0 || resolved.is_live {
+                                    st.duration = resolved.duration;
+                                }
+                                st.track = Some(TrackItem {
+                                    id: resolved.id.clone(),
+                                    title: resolved.title.clone(),
+                                    channel: resolved.channel.clone(),
+                                    duration: st.duration,
+                                    url: resolved.webpage_url.clone(),
+                                    thumbnail: resolved.thumbnail.clone(),
+                                    source: "youtube".to_string(),
+                                    bitrate: None,
+                                    codec: None,
+                                });
+                                true
+                            } else {
+                                false
+                            }
                         };
-                        if !overflowed && total + n <= MAX_CACHE_BYTES {
-                            if let Some(ref mut fp) = w_fp {
-                                if fp.write_all(&buf[..n]).is_ok() {
-                                    let _ = fp.flush();
-                                    total += n;
-                                    let (lock, cv) = &*dl_pair_w;
-                                    lock.lock().unwrap().bytes = total;
-                                    cv.notify_all();
-                                    continue;
+                        if updated {
+                            self.broadcast_state();
+                        }
+                        need_meta = false;
+                    }
+
+                    if ctrl.is_stopped() || self.state.lock().unwrap().play_id != play_id {
+                        return;
+                    }
+
+                    if !resolved.is_live {
+                        let agent = make_http_agent();
+                        let mut req = agent.get(&resolved.stream_url);
+                        for (k, v) in &resolved.headers {
+                            req = req.set(k, v);
+                        }
+                        match req.call() {
+                            Ok(resp) if resp.status() == 200 || resp.status() == 206 => {
+                                let expected_len = resp
+                                    .header("content-length")
+                                    .and_then(|s| s.parse::<u64>().ok())
+                                    .or(resolved.content_length);
+                                let ff = spawn_ffmpeg_pipe(start_pos, false, &path_env);
+                                if let Ok(mut ff_p) = ff {
+                                    let ff_stdin = ff_p.stdin.take().unwrap();
+                                    ff_stderr_tail = spawn_stderr_drainer(ff_p.stderr.take());
+                                    let part =
+                                        cache_dir_path.join(format!("{}.{}.part", cache_key, play_id));
+                                    cache_part = Some(part.clone());
+                                    spawn_cached_stream_pipeline(
+                                        Box::new(resp.into_reader()),
+                                        expected_len,
+                                        ff_stdin,
+                                        part,
+                                        cache_file.clone(),
+                                        Arc::clone(&ctrl),
+                                    );
+                                    fast_ff = Some(ff_p);
                                 }
                             }
-                        }
-                        if !overflowed {
-                            overflowed = true;
-                            let (lock, cv) = &*dl_pair_w;
-                            let mut ds = lock.lock().unwrap();
-                            ds.overflow = true;
-                            cv.notify_all();
-                            while !ctrl_w.is_stopped() && !ds.drained {
-                                let (g, _) = cv
-                                    .wait_timeout(ds, Duration::from_millis(250))
-                                    .unwrap();
-                                ds = g;
+                            Ok(resp) => {
+                                if matches!(resp.status(), 403 | 410) {
+                                    self.invalidate_stream_cache(&url, &quality);
+                                }
                             }
-                            drop(w_fp.take());
-                            let _ = fs::remove_file(&part_w);
-                        }
-                        let mut fg = ff_in_w.lock().unwrap();
-                        if let Some(ref mut stdin) = *fg {
-                            if stdin.write_all(&buf[..n]).is_err() {
-                                break;
+                            Err(_) => {
+                                self.invalidate_stream_cache(&url, &quality);
                             }
-                        } else {
-                            break;
                         }
                     }
-                    drop(w_fp.take());
-                    let should_commit = !ctrl_w.is_stopped()
-                        && !overflowed
-                        && total > 0
-                        && part_w.exists();
-                    if should_commit {
-                        if fs::rename(&part_w, &cache_w).is_ok() {
-                            prune_audio_cache();
-                        } else {
-                            let _ = fs::remove_file(&part_w);
-                        }
-                    } else {
-                        let _ = fs::remove_file(&part_w);
-                    }
-                    if overflowed {
-                        ff_in_w.lock().unwrap().take();
-                    }
-                    let (lock, cv) = &*dl_pair_w;
-                    let mut ds = lock.lock().unwrap();
-                    ds.ok = should_commit;
-                    ds.done = true;
-                    cv.notify_all();
-                });
+                }
+            }
 
-                // Feeder thread: .part/.audio file -> ffmpeg stdin
-                let dl_pair_r = Arc::clone(&dl_pair);
-                let ff_in_r = Arc::clone(&ff_in_arc);
-                let ctrl_r = Arc::clone(&ctrl);
-                let part_r = part;
-                let cache_r = cache_file.clone();
-                thread::spawn(move || {
-                    let mut offset = 0usize;
-                    let mut r_fp: Option<(PathBuf, File)> = None;
-                    let mut buf = [0u8; 32768];
-                    while !ctrl_r.is_stopped() {
-                        let (avail, done, overflow, committed) = {
-                            let (lock, cv) = &*dl_pair_r;
-                            let mut ds = lock.lock().unwrap();
-                            while !ctrl_r.is_stopped()
-                                && !ds.done
-                                && !ds.overflow
-                                && ds.bytes <= offset
-                            {
-                                let (g, _) = cv
-                                    .wait_timeout(ds, Duration::from_millis(250))
-                                    .unwrap();
-                                ds = g;
-                            }
-                            (ds.bytes, ds.done, ds.overflow, ds.ok)
-                        };
-                        if ctrl_r.is_stopped() {
-                            break;
-                        }
-                        if offset < avail {
-                            let src_path = if done && committed && cache_r.exists() {
-                                &cache_r
-                            } else {
-                                &part_r
-                            };
-                            let need_open = r_fp
-                                .as_ref()
-                                .map(|(p, _)| p != src_path)
-                                .unwrap_or(true);
-                            if need_open {
-                                r_fp = File::open(src_path)
-                                    .ok()
-                                    .map(|f| (src_path.clone(), f));
-                                if r_fp.is_none() {
-                                    if done {
+            if let Some(ff_p) = fast_ff {
+                ffmpeg_child = Some(ff_p);
+            } else {
+                // Fallback path: CLI yt-dlp -o - (handles live streams and any visionos fallback).
+                if need_meta {
+                    self.spawn_metadata_fetch(play_id, url.clone(), Arc::clone(&ctrl));
+                }
+
+                if ctrl.is_stopped() || self.state.lock().unwrap().play_id != play_id {
+                    return;
+                }
+
+                let yt = spawn_ytdlp_cli_stream(&url, &quality, &path_env);
+                let ff = spawn_ffmpeg_pipe(start_pos, is_live, &path_env);
+
+                let (Ok(mut yt_p), Ok(mut ff_p)) = (yt, ff) else {
+                    let mut st = self.state.lock().unwrap();
+                    if st.play_id == play_id && !ctrl.is_stopped() {
+                        st.status = "error".to_string();
+                        st.error = Some("No se pudo iniciar yt-dlp o ffmpeg".to_string());
+                        st.zero_viz();
+                    }
+                    drop(st);
+                    self.broadcast_state();
+                    return;
+                };
+
+                let yt_stdout = yt_p.stdout.take().unwrap();
+                yt_stderr_tail = spawn_stderr_drainer(yt_p.stderr.take());
+                let ff_stdin = ff_p.stdin.take().unwrap();
+                ff_stderr_tail = spawn_stderr_drainer(ff_p.stderr.take());
+
+                if !is_live {
+                    let part = cache_dir_path.join(format!("{}.{}.part", cache_key, play_id));
+                    cache_part = Some(part.clone());
+                    spawn_cached_stream_pipeline(
+                        Box::new(yt_stdout),
+                        None,
+                        ff_stdin,
+                        part,
+                        cache_file.clone(),
+                        Arc::clone(&ctrl),
+                    );
+                } else {
+                    // Live stream: direct tee
+                    let ctrl_l = Arc::clone(&ctrl);
+                    thread::spawn(move || {
+                        let mut reader = yt_stdout;
+                        let mut writer = ff_stdin;
+                        let mut buf = [0u8; 32768];
+                        while !ctrl_l.is_stopped() {
+                            match reader.read(&mut buf) {
+                                Ok(0) | Err(_) => break,
+                                Ok(n) => {
+                                    if writer.write_all(&buf[..n]).is_err() {
                                         break;
                                     }
-                                    continue;
-                                }
-                            }
-                            if let Some((_, ref mut fp)) = r_fp {
-                                if fp.seek(SeekFrom::Start(offset as u64)).is_err() {
-                                    break;
-                                }
-                                let want = (avail - offset).min(buf.len());
-                                match fp.read(&mut buf[..want]) {
-                                    Ok(0) => {
-                                        if done {
-                                            break;
-                                        }
-                                    }
-                                    Ok(n) => {
-                                        let mut fg = ff_in_r.lock().unwrap();
-                                        if let Some(ref mut stdin) = *fg {
-                                            if stdin.write_all(&buf[..n]).is_err() {
-                                                break;
-                                            }
-                                        } else {
-                                            break;
-                                        }
-                                        offset += n;
-                                    }
-                                    Err(_) => break,
-                                }
-                            }
-                        } else if overflow {
-                            let (lock, cv) = &*dl_pair_r;
-                            lock.lock().unwrap().drained = true;
-                            cv.notify_all();
-                            return;
-                        } else if done {
-                            break;
-                        }
-                    }
-                    let (lock, cv) = &*dl_pair_r;
-                    let mut ds = lock.lock().unwrap();
-                    ds.drained = true;
-                    let ov = ds.overflow;
-                    cv.notify_all();
-                    drop(ds);
-                    if !ov {
-                        ff_in_r.lock().unwrap().take();
-                    }
-                });
-            } else {
-                // Live stream: direct tee
-                let ctrl_l = Arc::clone(&ctrl);
-                thread::spawn(move || {
-                    let mut reader = yt_stdout;
-                    let mut writer = ff_stdin;
-                    let mut buf = [0u8; 32768];
-                    while !ctrl_l.is_stopped() {
-                        match reader.read(&mut buf) {
-                            Ok(0) | Err(_) => break,
-                            Ok(n) => {
-                                if writer.write_all(&buf[..n]).is_err() {
-                                    break;
                                 }
                             }
                         }
-                    }
-                });
-            }
+                    });
+                }
 
-            ytdlp_child = Some(yt_p);
-            ffmpeg_child = Some(ff_p);
+                ytdlp_child = Some(yt_p);
+                ffmpeg_child = Some(ff_p);
+            }
         }
 
         let Some(mut ff_proc) = ffmpeg_child.take() else {
@@ -1422,6 +1822,7 @@ impl YouTubeAudioDaemon {
                 terminate_child(&mut m_opt);
                 return;
             }
+            st.active_mpv_sock = sock_path.clone();
             st.ytdlp_proc = ytdlp_child;
             st.ffmpeg_proc = Some(ff_proc);
             st.mpv_proc = Some(mpv_proc);
@@ -1628,7 +2029,7 @@ impl YouTubeAudioDaemon {
     }
 
     fn toggle(self: &Arc<Self>) -> Value {
-        let (status, track, pos, alive) = {
+        let (status, track, pos, alive, sock) = {
             let mut st = self.state.lock().unwrap();
             let ff_alive = st
                 .ffmpeg_proc
@@ -1645,11 +2046,12 @@ impl YouTubeAudioDaemon {
                 st.track.clone(),
                 st.position,
                 ff_alive && mv_alive,
+                st.active_mpv_sock.clone(),
             )
         };
 
         if status == "playing" {
-            send_mpv_ipc(json!(["set_property", "pause", true]));
+            send_mpv_ipc(&sock, json!(["set_property", "pause", true]));
             {
                 let mut st = self.state.lock().unwrap();
                 st.status = "paused".to_string();
@@ -1662,7 +2064,7 @@ impl YouTubeAudioDaemon {
 
         if status == "paused" {
             if alive {
-                send_mpv_ipc(json!(["set_property", "pause", false]));
+                send_mpv_ipc(&sock, json!(["set_property", "pause", false]));
                 {
                     let mut st = self.state.lock().unwrap();
                     st.status = "playing".to_string();
@@ -1712,7 +2114,7 @@ impl YouTubeAudioDaemon {
             st.error = None;
             st.zero_viz();
         }
-        self.kill_procs();
+        self.kill_procs_async();
         self.broadcast_state();
         self.snapshot()
     }
@@ -1820,6 +2222,7 @@ impl YouTubeAudioDaemon {
                 return st.snapshot_json();
             }
             st.playlist.remove(index as usize);
+            st.next_shuffle_index = None;
             if index == st.playlist_index {
                 st.playlist_index = -1;
             } else if index < st.playlist_index {
@@ -1840,6 +2243,7 @@ impl YouTubeAudioDaemon {
             }
             let item = st.playlist.remove(src as usize);
             st.playlist.insert(dst as usize, item);
+            st.next_shuffle_index = None;
             let cur = st.playlist_index;
             if cur == src {
                 st.playlist_index = dst;
@@ -1859,6 +2263,7 @@ impl YouTubeAudioDaemon {
             let mut st = self.state.lock().unwrap();
             st.playlist.clear();
             st.playlist_index = -1;
+            st.next_shuffle_index = None;
             st.save_playlist();
         }
         self.broadcast_state();
@@ -1873,6 +2278,7 @@ impl YouTubeAudioDaemon {
             }
             if let Some(sh) = shuffle {
                 st.shuffle = sh;
+                st.next_shuffle_index = None;
             }
             st.save_playlist();
         }
@@ -1916,14 +2322,21 @@ impl YouTubeAudioDaemon {
             }
             let nxt = if st.shuffle {
                 if n == 1 {
+                    st.next_shuffle_index = None;
                     0
                 } else {
-                    let choices: Vec<usize> = (0..n)
-                        .filter(|&i| i as i64 != st.playlist_index)
-                        .collect();
-                    choices[self.next_rand(choices.len())]
+                    match st.next_shuffle_index.take() {
+                        Some(i) if i < n && i as i64 != st.playlist_index => i,
+                        _ => {
+                            let choices: Vec<usize> = (0..n)
+                                .filter(|&i| i as i64 != st.playlist_index)
+                                .collect();
+                            choices[self.next_rand(choices.len())]
+                        }
+                    }
                 }
             } else {
+                st.next_shuffle_index = None;
                 let c = st.playlist_index + 1;
                 if c < 0 || (c as usize) >= n {
                     if st.loop_mode || !auto {
