@@ -90,6 +90,28 @@ osascript -e 'tell application id "tracesOf.Uebersicht" to refresh' >/dev/null 2
 - Open Antigravity CLI in Kitty: `~/Scripts/widgets/actions.sh open-agy`
 - Connected cloud plugins: use `gcalendar` for Google Calendar, `gdrive` for Google Drive, and `notion` for Notion databases/pages whenever the user asks about schedules, documents, or tasks in those services.
 
-## 6. Safety Guardrails
+## 6. Ada extras (Level 0)
+
+- **Rutinas en una frase**:
+  - `modo estudio` (o `activa el modo estudio`, `modo foco`, `modo concentración`): activa modo lectura, bloqueo de redes, Pomodoro, preset EQ `Studio` y música lofi.
+  - `modo descanso` (o `termina el modo estudio`): pausa el Pomodoro, desactiva bloqueo y modo lectura, detiene la música y regresa el EQ a `Standard`.
+- **Memoria persistente de Ada**: `~/Notes/ada/memoria.md`
+  - Consulta este archivo para recordar preferencias del usuario (presets EQ, música, hábitos).
+  - Cuando el usuario exprese una preferencia duradera, agrega una línea `- <texto> (YYYY-MM-DD)` bajo `## Notas`. Por voz: `recuerda que ...` / `guarda en tu memoria ...` (no `recuérdame ...`, que se trata como recordatorio).
+- **Revisión de salud del sistema**: `todo bien` / `revisa el sistema` / `diagnóstico` revisa Übersicht, servidor de Antigravity, BlackHole, presión de memoria libre y estado informativo de Kandly (`:8765`) y reproductor (`:8767`).
+- **Atajos rápidos adicionales**:
+  - Workspace AeroSpace: `workspace 3`, `ve al escritorio dos`, `espacio 1`.
+  - Bluetooth: `conecta mis audífonos`, `desconecta mis moto buds`.
+  - Preset EQ: `pon el ecualizador en estudio` (`Standard`, `Bass Boost`, `Vocal`, `Acoustic`, `Studio`, `Night`).
+  - Apps: `abre geometría y física`, `abre el piano`.
+- **Contexto de ventana enfocada**: los turnos L1/L2 inyectan automáticamente la app, título y workspace activo de AeroSpace (salvo cuando el foco está en Ada).
+- **WhatsApp (widget en arco + avisos conversacionales de Ada)**:
+  - Widget y router en **Rust nativo**: `~/Scripts/bin/sequoia-fetch whatsapp --limit 6 --messages 7` y `~/Scripts/bin/sequoia-ada --worker` (ambos enlazan `libsqlite3` del sistema). `ada_router.py` hace `os.execv` automático hacia `sequoia-ada` para conservar los permisos TCC de `Ada.app` sin recompilar.
+  - Favoritos de aviso: `~/.config/sequoia-ada/whatsapp_favorites.json` (se edita con la estrella `★` en el popover de `whatsapp.widget` o por voz). Los avisos de Ada corren en un hilo ligero dentro de `ada_router.py --worker` y **no** se silencian durante Pomodoro ni Social Lock.
+  - Modo conversacional (`"conversational_read": true`): cuando escribe un favorito, Ada pregunta `"¿Quieres que te lo lea?"`, guarda la alerta temporal 60 s y abre el micrófono automáticamente para responder `"sí"`, `"léelo"` o `"no"` en Nivel 0.
+  - Comandos Level 0: `tengo mensajes de whatsapp`, `quién me escribió`, `qué me escribió <Nombre>`, `léelo`, `abre whatsapp con <Nombre>`, `avísame cuando me escriba <Nombre>`, `ya no me avises de <Nombre>`, `mis favoritos de whatsapp`.
+  - Requiere **Acceso total al disco** para `Übersicht.app` y `Ada.app` en Configuración del Sistema.
+
+## 7. Safety Guardrails
 
 Before executing destructive actions (deleting files, `rm -rf`, `git push --force`, `git reset --hard`, killing unknown processes, deleting calendar events, or sending external messages/emails), STOP and ask the user for explicit confirmation first.

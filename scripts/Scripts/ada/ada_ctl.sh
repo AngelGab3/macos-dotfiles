@@ -58,7 +58,11 @@ case "$CMD" in
         else
             echo "Ada.app: stopped"
         fi
-        /usr/bin/python3 "$HOME/Scripts/ada/ada_router.py" --status
+        if [ -x "$HOME/Scripts/bin/sequoia-ada" ]; then
+            "$HOME/Scripts/bin/sequoia-ada" --status
+        else
+            /usr/bin/python3 "$HOME/Scripts/ada/ada_router.py" --status
+        fi
         exit 0
         ;;
     *)

@@ -1195,9 +1195,15 @@ final class AdaRouterClient {
         killWorkerLocked()
         guard !isShuttingDown else { return }
 
+        let rustBin = (NSHomeDirectory() as NSString).appendingPathComponent("Scripts/bin/sequoia-ada")
         let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
-        proc.arguments = [routerScriptPath, "--worker"]
+        if FileManager.default.isExecutableFile(atPath: rustBin) {
+            proc.executableURL = URL(fileURLWithPath: rustBin)
+            proc.arguments = ["--worker"]
+        } else {
+            proc.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+            proc.arguments = [routerScriptPath, "--worker"]
+        }
 
         var env = ProcessInfo.processInfo.environment
         let extra = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:\(NSHomeDirectory())/.local/bin"

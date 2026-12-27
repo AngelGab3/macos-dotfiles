@@ -3,6 +3,7 @@ mod flashcards;
 mod folders;
 mod left;
 mod right;
+mod whatsapp;
 
 use sequoia_core::cache::cached_call;
 use sequoia_core::config::{load_config, load_theme, AppConfig};
@@ -156,6 +157,9 @@ fn main() {
             let out = flashcards::build_flashcards_payload(force);
             println!("{}", out);
         }
+        "whatsapp" => {
+            whatsapp::run_cli(rest);
+        }
         // ── Fast helper commands used by actions.sh ──────────────────────
         "theme-colors" => {
             let t = load_theme();
@@ -200,7 +204,7 @@ fn main() {
         }
         "-h" | "--help" => {
             println!(
-                "Usage: sequoia-fetch <dock|left|right|audio|folders|flashcards> [--force <mod>]"
+                "Usage: sequoia-fetch <dock|left|right|audio|folders|flashcards|whatsapp> [--force <mod>]"
             );
         }
         _ => {

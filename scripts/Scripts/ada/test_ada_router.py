@@ -433,9 +433,10 @@ class TestWarmAgySession(unittest.TestCase):
                     pass
 
             sess = ada_router.WarmAgySession(
-                {"agy_bin": "agy", "level1_model": "gemini-4-hydrogen-low", "agent": "ada", "session_ttl_seconds": 900},
+                {"agy_bin": "agy", "level1_model": "gemini-4-hydrogen-low", "agent": "ada", "session_ttl_seconds": 900, "memory_path": str(Path(td) / "memoria.md")},
                 session_path=sp,
                 popen_fn=FakeProc,
+                runner=lambda *a, **kw: _cp(""),
             )
             deltas: list[str] = []
             statuses: list[str] = []
@@ -454,6 +455,403 @@ class TestWarmAgySession(unittest.TestCase):
             self.assertIn("[ADA_VOICE] saluda", written[0])
             saved = json.loads(sp.read_text(encoding="utf-8"))
             self.assertEqual(saved["conversation_id"], "warm-001")
+
+
+class TestAdaImprovements(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.tmp_path = Path(self.tmp.name)
+        self.session_path = self.tmp_path / "session.json"
+        self.memory_path = self.tmp_path / "memoria.md"
+        self.cfg = dict(ada_router.DEFAULT_CONFIG)
+        self.cfg["memory_path"] = str(self.memory_path)
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def test_new_level0_classifications(self) -> None:
+        cases = [
+            ("modo estudio", "routine", {"name": "estudio"}),
+            ("activa el modo estudio", "routine", {"name": "estudio"}),
+            ("modo descanso", "routine", {"name": "descanso"}),
+            ("termina el modo estudio", "routine", {"name": "descanso"}),
+            ("modo lectura", "reading_toggle", {}),
+            ("workspace tres", "aerospace_workspace", {"n": 3}),
+            ("ve al escritorio 2", "aerospace_workspace", {"n": 2}),
+            ("conecta mis audífonos", "bt_connect", {"name": ""}),
+            ("desconecta mis moto buds", "bt_disconnect", {"name": "moto buds"}),
+            ("pon el ecualizador en estudio", "audio_eq_preset", {"preset": "Studio"}),
+            ("activa el ecualizador", "audio_eq_toggle", {}),
+            ("todo bien", "health_check", {}),
+            ("revisa el sistema", "health_check", {}),
+            ("abre geometría y física", "open_geometry", {}),
+            ("abre el piano", "open_piano", {}),
+        ]
+        for text, expected_action, expected_params in cases:
+            with self.subTest(text=text):
+                intent = ada_router.match_level0(text)
+                self.assertIsNotNone(intent, f"Expected L0 for: {text}")
+                self.assertEqual(intent.action, expected_action)
+                self.assertEqual(intent.params, expected_params)
+
+        mem_intent = ada_router.match_level0("recuerda que prefiero lofi japonés.")
+        self.assertIsNotNone(mem_intent)
+        self.assertEqual(mem_intent.action, "memory_add")
+        self.assertEqual(mem_intent.params["text"], "prefiero lofi japonés")
+
+        self.assertIsNone(ada_router.match_level0("recuérdame llamar a mamá"))
+
+    def test_memory_add_and_load_snippet(self) -> None:
+        res = ada_router.route_query(
+            "Ada, recuerda que prefiero lofi japonés",
+            cfg=self.cfg,
+            session_path=self.session_path,
+        )
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["action"], "memory_add")
+        self.assertTrue(self.memory_path.is_file())
+        content = self.memory_path.read_text(encoding="utf-8")
+        self.assertIn("# Memoria de Ada", content)
+        self.assertIn("- prefiero lofi japonés (", content)
+        snippet = ada_router.load_memory_snippet(self.cfg)
+        self.assertIn("prefiero lofi japonés", snippet)
+        self.assertNotIn("# Memoria de Ada", snippet)
+
+    def test_bt_connect_and_disconnect_pick_expected_device(self) -> None:
+        fake_bt = json.dumps([
+            {"name": "HC-05", "address": "00-11-22-33-44-55", "connected": False},
+            {"name": "moto buds", "address": "00-bb-43-2e-93-b0", "connected": False},
+        ])
+        calls: list[list[str]] = []
+
+        def fake_runner(args, **kwargs):
+            calls.append(list(args))
+            if "--paired" in args:
+                return _cp(fake_bt)
+            return _cp("")
+
+        res = ada_router.route_query(
+            "conecta mis audífonos",
+            cfg=self.cfg,
+            session_path=self.session_path,
+            runner=fake_runner,
+        )
+        self.assertTrue(res["ok"])
+        self.assertIn("moto buds", res["display_text"])
+        bt_calls = [c for c in calls if "audio-bt-connect" in c]
+        self.assertEqual(len(bt_calls), 1)
+        self.assertIn("00-bb-43-2e-93-b0", bt_calls[0])
+
+    def test_routine_estudio_and_descanso_run_steps(self) -> None:
+        calls: list[list[str]] = []
+        http_calls: list[str] = []
+
+        def fake_runner_estudio(args, **kwargs):
+            calls.append(list(args))
+            if args and str(args[0]).endswith("sequoia-pomo"):
+                return _cp("⏸ 25:00\n")
+            if args and str(args[0]).endswith("toggle_reading_mode.sh"):
+                return _cp("ON\n")
+            if args and str(args[0]).endswith("sequoia-lock"):
+                return _cp('{"active": true}')
+            return _cp("")
+
+        def fake_http(url, body, timeout):
+            http_calls.append(url)
+            if url.endswith("/api/search"):
+                return {"mode": "play"}
+            return {"ok": True}
+
+        r1 = ada_router.route_query(
+            "modo estudio",
+            cfg=self.cfg,
+            session_path=self.session_path,
+            runner=fake_runner_estudio,
+            http_post=fake_http,
+        )
+        self.assertTrue(r1["ok"])
+        self.assertIn("Modo estudio listo", r1["display_text"])
+        self.assertNotIn("fallaron", r1["display_text"])
+        flat = [" ".join(c) for c in calls]
+        self.assertTrue(any("toggle_reading_mode.sh on" in s for s in flat))
+        self.assertTrue(any("sequoia-lock on" in s for s in flat))
+        self.assertTrue(any("actions.sh pomo-toggle" in s for s in flat))
+        self.assertTrue(any("audio-eq-preset Studio" in s for s in flat))
+        self.assertTrue(any(u.endswith("/api/search") for u in http_calls))
+
+        calls.clear()
+
+        def fake_runner_descanso(args, **kwargs):
+            calls.append(list(args))
+            if args and str(args[0]).endswith("sequoia-pomo"):
+                return _cp("▶ 18:10\n")
+            if args and str(args[0]).endswith("toggle_reading_mode.sh"):
+                return _cp("OFF\n")
+            if args and str(args[0]).endswith("sequoia-lock"):
+                return _cp('{"active": false}')
+            return _cp("")
+
+        r2 = ada_router.route_query(
+            "termina el modo estudio",
+            cfg=self.cfg,
+            session_path=self.session_path,
+            runner=fake_runner_descanso,
+            http_post=fake_http,
+        )
+        self.assertTrue(r2["ok"])
+        self.assertIn("Modo descanso", r2["display_text"])
+        flat2 = [" ".join(c) for c in calls]
+        self.assertTrue(any("actions.sh pomo-toggle" in s for s in flat2))
+        self.assertTrue(any("sequoia-lock off" in s for s in flat2))
+        self.assertTrue(any("toggle_reading_mode.sh off" in s for s in flat2))
+        self.assertTrue(any("actions.sh yt-stop" in s for s in flat2))
+        self.assertTrue(any("audio-eq-preset Standard" in s for s in flat2))
+
+    def test_health_check_ok_and_failure(self) -> None:
+        def ok_runner(args, **kwargs):
+            if args[0] == "pgrep":
+                return _cp("1446\n", returncode=0)
+            if args[0] == "SwitchAudioSource":
+                return _cp("BlackHole 2ch\nBocinas de MacBook Air\n")
+            if args[1:3] == ["server", "status"]:
+                return _cp("Status: running\n")
+            if args[0] == "memory_pressure":
+                return _cp("System-wide memory free percentage: 42%\n")
+            return _cp("")
+
+        r_ok = ada_router.route_query(
+            "todo bien",
+            cfg=self.cfg,
+            session_path=self.session_path,
+            runner=ok_runner,
+            port_open=lambda port: False,
+        )
+        self.assertTrue(r_ok["ok"])
+        self.assertIn("Todo en orden", r_ok["display_text"])
+        self.assertIn("42 por ciento", r_ok["display_text"])
+        self.assertIn("Kandly y el reproductor están apagados", r_ok["display_text"])
+
+        def fail_runner(args, **kwargs):
+            if args[0] == "pgrep":
+                return _cp("", returncode=1)
+            if args[0] == "SwitchAudioSource":
+                return _cp("Bocinas de MacBook Air\n")
+            if args[1:3] == ["server", "status"]:
+                return _cp("Status: stopped\n", returncode=1)
+            if args[0] == "memory_pressure":
+                return _cp("System-wide memory free percentage: 15%\n")
+            return _cp("")
+
+        r_fail = ada_router.route_query(
+            "todo bien",
+            cfg=self.cfg,
+            session_path=self.session_path,
+            runner=fail_runner,
+            port_open=lambda port: True,
+        )
+        self.assertTrue(r_fail["ok"])
+        self.assertIn("Encontré detalles", r_fail["display_text"])
+        self.assertIn("Übersicht no está corriendo", r_fail["display_text"])
+        self.assertIn("no encuentro BlackHole", r_fail["display_text"])
+        self.assertIn("Antigravity está caído", r_fail["display_text"])
+        self.assertIn("15 por ciento", r_fail["display_text"])
+
+    def test_build_context_prefix(self) -> None:
+        self.memory_path.write_text("# Memoria de Ada\n\n- usa preset Studio (2026-12-26)\n", encoding="utf-8")
+
+        def focused_runner(args, **kwargs):
+            return _cp("Kitty|nvim notes.md|2\n")
+
+        prefix = ada_router.build_context_prefix(self.cfg, include_memory=True, runner=focused_runner)
+        self.assertIn("App enfocada: Kitty; ventana: nvim notes.md; workspace: 2.", prefix)
+        self.assertIn("usa preset Studio", prefix)
+        self.assertTrue(prefix.endswith(" "))
+
+        prefix_no_mem = ada_router.build_context_prefix(self.cfg, include_memory=False, runner=focused_runner)
+        self.assertIn("Kitty", prefix_no_mem)
+        self.assertNotIn("usa preset Studio", prefix_no_mem)
+
+        prefix_ada = ada_router.build_context_prefix(
+            self.cfg,
+            include_memory=False,
+            runner=lambda args, **kw: _cp("Ada|Ada Overlay|1\n"),
+        )
+        self.assertEqual(prefix_ada, "")
+
+
+class TestWhatsAppIntegration(unittest.TestCase):
+    def setUp(self) -> None:
+        import sys
+        widgets_dir = str(Path(__file__).resolve().parent.parent / "widgets")
+        if widgets_dir not in sys.path:
+            sys.path.insert(0, widgets_dir)
+        import test_fetch_whatsapp as tfw  # type: ignore
+
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.session_path = self.root / "session.json"
+        self.db_path = self.root / "ChatStorage.sqlite"
+        self.fav_path = self.root / "favorites.json"
+        tfw._create_mock_whatsapp_db(self.db_path)
+
+        self.cfg = dict(ada_router.DEFAULT_CONFIG)
+        self.cfg["whatsapp_db_path"] = str(self.db_path)
+        self.cfg["whatsapp_favorites_path"] = str(self.fav_path)
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def test_whatsapp_classifications(self) -> None:
+        cases = [
+            ("tengo mensajes de whatsapp", "wa_unread", {}),
+            ("revisa whatsapp", "wa_unread", {}),
+            ("quién me escribió", "wa_unread", {}),
+            ("mis favoritos de whatsapp", "wa_fav_list", {}),
+            ("abre whatsapp", "wa_open", {"name": ""}),
+            ("abre whatsapp con Juan", "wa_open", {"name": "Juan"}),
+            ("qué me escribió Mamá", "wa_last_from", {"name": "Mamá"}),
+            ("último mensaje de Juan Pérez", "wa_last_from", {"name": "Juan Pérez"}),
+            ("avísame cuando me escriba Mamá", "wa_fav_add", {"name": "Mamá"}),
+            ("agrega a Juan Pérez a favoritos de whatsapp", "wa_fav_add", {"name": "Juan Pérez"}),
+            ("ya no me avises de Mamá", "wa_fav_remove", {"name": "Mamá"}),
+        ]
+        for text, expected_action, expected_params in cases:
+            with self.subTest(text=text):
+                intent = ada_router.match_level0(text)
+                self.assertIsNotNone(intent, f"Expected L0 for: {text}")
+                self.assertEqual(intent.action, expected_action)
+                self.assertEqual(intent.params, expected_params)
+
+        # Negative guard: drafting a WhatsApp message must go to L1, NOT L0
+        self.assertIsNone(ada_router.match_level0("redacta un mensaje para whatsapp sobre la clase"))
+
+    def test_whatsapp_favorites_voice_flow(self) -> None:
+        noop = lambda *a, **kw: _cp("")
+        r_add = ada_router.route_query(
+            "Ada, avísame cuando me escriba Mamá",
+            cfg=self.cfg,
+            session_path=self.session_path,
+            runner=noop,
+        )
+        self.assertTrue(r_add["ok"])
+        self.assertEqual(r_add["action"], "wa_fav_add")
+        self.assertIn("Mamá", r_add["display_text"])
+
+        r_list = ada_router.route_query(
+            "mis favoritos de whatsapp",
+            cfg=self.cfg,
+            session_path=self.session_path,
+            runner=noop,
+        )
+        self.assertTrue(r_list["ok"])
+        self.assertIn("Mamá", r_list["display_text"])
+
+        r_rem = ada_router.route_query(
+            "ya no me avises de Mamá",
+            cfg=self.cfg,
+            session_path=self.session_path,
+            runner=noop,
+        )
+        self.assertTrue(r_rem["ok"])
+        self.assertIn("quité a Mamá", r_rem["display_text"])
+
+    def test_whatsapp_unread_and_last_from_and_open(self) -> None:
+        calls: list[list[str]] = []
+
+        def fake_runner(args, **kwargs):
+            calls.append(list(args))
+            return _cp("")
+
+        r_unread = ada_router.route_query(
+            "tengo mensajes de whatsapp",
+            cfg=self.cfg,
+            session_path=self.session_path,
+            runner=fake_runner,
+        )
+        self.assertTrue(r_unread["ok"])
+        self.assertIn("Mamá", r_unread["display_text"])
+        self.assertIn("Grupo Física", r_unread["display_text"])
+
+        r_last = ada_router.route_query(
+            "qué me escribió Mamá",
+            cfg=self.cfg,
+            session_path=self.session_path,
+            runner=fake_runner,
+        )
+        self.assertTrue(r_last["ok"])
+        self.assertIn("¿Ya llegaste a casa?", r_last["display_text"])
+
+        r_open = ada_router.route_query(
+            "abre whatsapp con Juan",
+            cfg=self.cfg,
+            session_path=self.session_path,
+            runner=fake_runner,
+        )
+        self.assertTrue(r_open["ok"])
+        open_calls = [c for c in calls if "wa-open-chat" in c]
+        self.assertEqual(len(open_calls), 1)
+        self.assertIn("5215533334444@s.whatsapp.net", open_calls[0])
+
+    def test_whatsapp_conversational_pending_yes_reads_and_clears(self) -> None:
+        pending_path = self.root / "pending.json"
+        self.cfg["whatsapp_pending_path"] = str(pending_path)
+        ada_router.save_pending_wa_alert(
+            [{"name": "Mamá <3", "preview": "Ya llegaste?", "pk": 200}],
+            path=pending_path,
+        )
+        res = ada_router.route_query(
+            "sí",
+            cfg=self.cfg,
+            session_path=self.session_path,
+            runner=lambda *a, **kw: _cp(""),
+        )
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["tier"], 0)
+        self.assertEqual(res["action"], "wa_read_pending")
+        self.assertEqual(res["display_text"], "Mamá <3 dice: Ya llegaste?")
+        self.assertFalse(pending_path.exists())
+        # Second "sí" must not hijack after pending alert is cleared
+        self.assertIsNone(ada_router.match_pending_wa_reply("sí", ada_router.load_pending_wa_alert(pending_path)))
+
+    def test_whatsapp_conversational_pending_no_dismisses(self) -> None:
+        pending_path = self.root / "pending.json"
+        self.cfg["whatsapp_pending_path"] = str(pending_path)
+        ada_router.save_pending_wa_alert(
+            [{"name": "Mamá <3", "preview": "Trae pan", "pk": 201}],
+            path=pending_path,
+        )
+        res = ada_router.route_query(
+            "no gracias",
+            cfg=self.cfg,
+            session_path=self.session_path,
+            runner=lambda *a, **kw: _cp(""),
+        )
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["tier"], 0)
+        self.assertEqual(res["action"], "wa_dismiss_pending")
+        self.assertFalse(pending_path.exists())
+
+    def test_whatsapp_conversational_expired_does_not_hijack_si(self) -> None:
+        pending_path = self.root / "pending.json"
+        pending_path.write_text(
+            json.dumps({
+                "created_at": time.time() - 120,
+                "alerts": [{"name": "Mamá <3", "preview": "Viejo", "pk": 202}],
+            }),
+            encoding="utf-8",
+        )
+        self.assertEqual(ada_router.load_pending_wa_alert(pending_path), [])
+        self.assertIsNone(ada_router.match_pending_wa_reply("sí", ada_router.load_pending_wa_alert(pending_path)))
+
+    def test_whatsapp_alert_format_conversational(self) -> None:
+        one = ada_router._format_wa_alert([{"name": "Mamá <3", "preview": "Hola"}], announce_preview=False, ask_to_read=True)
+        self.assertEqual(one, "Te escribió Mamá <3 por WhatsApp. ¿Quieres que te lo lea?")
+        two = ada_router._format_wa_alert(
+            [{"name": "Mamá <3", "preview": "Hola"}, {"name": "Rosh", "preview": "Qué onda"}],
+            announce_preview=False,
+            ask_to_read=True,
+        )
+        self.assertEqual(two, "Te escribieron Mamá <3 y Rosh por WhatsApp. ¿Quieres que te los lea?")
 
 
 if __name__ == "__main__":

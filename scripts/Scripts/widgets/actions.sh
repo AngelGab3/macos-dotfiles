@@ -434,6 +434,26 @@ EOF
         "$FETCH_BIN" dock --force audio >/dev/null 2>&1 || true
         refresh_ubersicht sequoia-dock
         ;;
+    wa-open-chat)
+        JID="${1:-}"
+        if [[ "$JID" =~ ^[0-9]+@s\.whatsapp\.net$ ]]; then
+            PHONE="${JID%%@s.whatsapp.net}"
+            open "whatsapp://send?phone=$PHONE" >/dev/null 2>&1 || open -a WhatsApp >/dev/null 2>&1 || true
+        else
+            open -a WhatsApp >/dev/null 2>&1 || true
+        fi
+        ;;
+    wa-fav-toggle)
+        NAME="${1:-}"
+        if [ -n "$NAME" ]; then
+            "$FETCH_BIN" whatsapp --fav-toggle "$NAME" >/dev/null 2>&1 || true
+            refresh_ubersicht whatsapp
+        fi
+        ;;
+    wa-refresh)
+        rm -f "$HOME/.cache/sequoia-widgets/whatsapp.json"
+        refresh_ubersicht whatsapp
+        ;;
     ada-toggle|ada-voice)
         "$HOME/Scripts/ada/ada_ctl.sh" toggle
         ;;

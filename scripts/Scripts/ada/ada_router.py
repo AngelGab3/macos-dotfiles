@@ -20,9 +20,12 @@ import datetime
 import json
 import os
 import re
+import shutil
 import signal
+import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import unicodedata
@@ -39,6 +42,27 @@ ACTIONS_SH = SCRIPTS_DIR / "widgets" / "actions.sh"
 CACHE_DIR = HOME / ".cache" / "sequoia-ada"
 CONFIG_PATH = HOME / ".config" / "sequoia-ada" / "config.json"
 SESSION_PATH = CACHE_DIR / "session.json"
+MEMORY_PATH = HOME / "Notes" / "ada" / "memoria.md"
+WA_PENDING_PATH = CACHE_DIR / "whatsapp_pending.json"
+WA_PENDING_TTL_SECONDS = 60
+MEMORY_TEMPLATE = "# Memoria de Ada\n\nPreferencias y datos que Ada debe recordar.\n\n## Notas\n"
+
+DEFAULT_ROUTINES: dict[str, list[dict[str, Any]]] = {
+    "estudio": [
+        {"action": "reading_on", "params": {}},
+        {"action": "lock_on", "params": {}},
+        {"action": "pomo_start", "params": {}},
+        {"action": "audio_eq_preset", "params": {"preset": "Studio"}},
+        {"action": "yt_play_query", "params": {"query": "lofi hip hop para estudiar"}},
+    ],
+    "descanso": [
+        {"action": "pomo_pause", "params": {}},
+        {"action": "lock_off", "params": {}},
+        {"action": "reading_off", "params": {}},
+        {"action": "yt_stop", "params": {}},
+        {"action": "audio_eq_preset", "params": {"preset": "Standard"}},
+    ],
+}
 
 DEFAULT_CONFIG: dict[str, Any] = {
     "level1_model": "gemini-4-hydrogen-low",
@@ -52,6 +76,9 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "yt_daemon_url": "http://127.0.0.1:8767",
     "agy_bin": "/opt/homebrew/bin/agy",
     "skip_permissions": True,
+    "default_bt_device": "",
+    "context_focused_window": True,
+    "memory_path": str(MEMORY_PATH),
 }
 
 EXTRA_PATH = f"/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:{HOME / '.local' / 'bin'}"
@@ -262,6 +289,450 @@ _COMPOUND_CMD_AFTER_Y_RE = re.compile(
     r"cambia|manda|envia|crea|busca|silencia|apaga|enciende|deten|pausa|reinicia|salta)\b"
 )
 
+_SPANISH_NUM: dict[str, int] = {
+    "uno": 1, "una": 1, "dos": 2, "tres": 3, "cuatro": 4, "cinco": 5,
+    "seis": 6, "siete": 7, "ocho": 8, "nueve": 9, "diez": 10,
+}
+
+_EQ_PRESET_MAP: dict[str, str] = {
+    "standard": "Standard",
+    "estandar": "Standard",
+    "bass boost": "Bass Boost",
+    "bajos": "Bass Boost",
+    "vocal": "Vocal",
+    "voz": "Vocal",
+    "acoustic": "Acoustic",
+    "acustico": "Acoustic",
+    "studio": "Studio",
+    "estudio": "Studio",
+    "night": "Night",
+    "noche": "Night",
+}
+
+_MEMORY_ADD_RAW_RE = re.compile(
+    r"^(?:recuerda\s+que|acu[eé]rdate\s+(?:de\s+)?que|"
+    r"guarda\s+en\s+(?:tu\s+)?memoria(?:\s+que)?|"
+    r"anota\s+en\s+(?:tu\s+)?memoria(?:\s+que)?)\s+(.+)$",
+    re.IGNORECASE,
+)
+
+_BT_AUDIO_KW_RE = re.compile(r"(buds|airpods|audifonos|headphones|freebuds|galaxy)")
+
+_WA_FAV_ADD_RAW_RE = re.compile(
+    r"^(?:"
+    r"(?:agrega|a[nñ]ade|pon)\s+a\s+(.+?)\s+a\s+(?:mis\s+)?favoritos\s+(?:de\s+|en\s+)?whatsapp|"
+    r"av[ií]same\s+cuando\s+(?:me\s+)?escriba\s+(.+?)(?:\s+(?:en|por)\s+whatsapp)?|"
+    r"av[ií]same\s+de\s+(.+?)\s+(?:en|por)\s+whatsapp"
+    r")$",
+    re.IGNORECASE,
+)
+
+_WA_FAV_REMOVE_RAW_RE = re.compile(
+    r"^(?:"
+    r"(?:quita|elimina|saca)\s+a\s+(.+?)\s+de\s+(?:mis\s+)?favoritos\s+(?:de\s+|en\s+)?whatsapp|"
+    r"(?:ya\s+no\s+me\s+avises|deja\s+de\s+avisarme)\s+de\s+(.+?)(?:\s+(?:en|por)\s+whatsapp)?"
+    r")$",
+    re.IGNORECASE,
+)
+
+_WA_OPEN_RAW_RE = re.compile(
+    r"^(?:abre|abrir)\s+(?:whatsapp\s+(?:con|de)\s+|el\s+chat\s+(?:de|con)\s+)(.+)$",
+    re.IGNORECASE,
+)
+
+_WA_LAST_FROM_RAW_RE = re.compile(
+    r"^(?:"
+    r"qu[eé]\s+me\s+escribi[oó]\s+(.+?)(?:\s+(?:en|por)\s+whatsapp)?|"
+    r"[uú]ltimo\s+mensaje\s+de\s+(.+?)(?:\s+(?:en|por)\s+whatsapp)?|"
+    r"qu[eé]\s+dijo\s+(.+?)\s+(?:en|por)\s+whatsapp"
+    r")$",
+    re.IGNORECASE,
+)
+
+
+def _load_fetch_whatsapp() -> Any:
+    widgets_dir = str(SCRIPTS_DIR / "widgets")
+    if widgets_dir not in sys.path:
+        sys.path.insert(0, widgets_dir)
+    try:
+        import fetch_whatsapp as fw  # type: ignore
+        return fw
+    except Exception:
+        return None
+
+
+def _resolve_wa_paths(cfg: dict[str, Any], fw: Any) -> tuple[Path | None, Path, Path | None]:
+    raw_db = str(cfg.get("whatsapp_db_path") or "").strip()
+    db_path = Path(raw_db).expanduser() if raw_db else None
+    raw_fav = str(cfg.get("whatsapp_favorites_path") or "").strip()
+    fav_path = Path(raw_fav).expanduser() if raw_fav else fw.FAVORITES_PATH
+    if "whatsapp_cache_path" in cfg:
+        raw_cache = str(cfg.get("whatsapp_cache_path") or "").strip()
+        cache_path: Path | None = Path(raw_cache).expanduser() if raw_cache else None
+    elif raw_fav or raw_db:
+        cache_path = None
+    else:
+        cache_path = fw.CACHE_PATH
+    return db_path, fav_path, cache_path
+
+
+def _find_edge_tts_bin() -> str | None:
+    candidates = [
+        str(HOME / ".local" / "bin" / "edge-tts"),
+        "/opt/homebrew/bin/edge-tts",
+        "/usr/local/bin/edge-tts",
+    ]
+    for c in candidates:
+        if os.path.isfile(c) and os.access(c, os.X_OK):
+            return c
+    return shutil.which("edge-tts")
+
+
+def _read_ada_tts_prefs(
+    runner: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
+) -> tuple[bool, str, float]:
+    enabled = True
+    voice_id = "edge:es-MX-DaliaNeural"
+    speech_rate = 1.0
+    try:
+        res = _run_cmd(["defaults", "read", "com.sequoia.ada-overlay"], timeout=3.0, runner=runner)
+        out = res.stdout or ""
+        m_en = re.search(r'"?ada\.ttsEnabled"?\s*=\s*(\d+)', out)
+        if m_en:
+            enabled = int(m_en.group(1)) != 0
+        m_v = re.search(r'"?ada\.voiceId"?\s*=\s*"?([^";\n]+)"?', out)
+        if m_v:
+            voice_id = m_v.group(1).strip()
+        m_r = re.search(r'"?ada\.speechRate"?\s*=\s*"?([0-9.]+)"?', out)
+        if m_r:
+            speech_rate = max(0.80, min(1.60, float(m_r.group(1))))
+    except Exception:
+        pass
+    return enabled, voice_id, speech_rate
+
+
+def _speak_proactive(
+    text: str,
+    title: str = "Ada · WhatsApp",
+    runner: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
+) -> None:
+    clean = (text or "").strip()
+    if not clean:
+        return
+
+    # macOS notification banner
+    esc_text = clean.replace("\\", "\\\\").replace('"', '\\"')
+    esc_title = title.replace("\\", "\\\\").replace('"', '\\"')
+    try:
+        _run_cmd(
+            ["osascript", "-e", f'display notification "{esc_text}" with title "{esc_title}"'],
+            timeout=4.0,
+            runner=runner,
+        )
+    except Exception:
+        pass
+
+    enabled, voice_id, speech_rate = _read_ada_tts_prefs(runner=runner)
+    if not enabled:
+        return
+
+    edge_bin = _find_edge_tts_bin() if voice_id.startswith("edge:") else None
+    if edge_bin:
+        edge_voice = voice_id[5:]
+        pct = max(-30, min(75, int(round((speech_rate - 1.0) * 100.0))))
+        rate_arg = f"--rate=+{pct}%" if pct >= 0 else f"--rate={pct}%"
+        tmp_path: str | None = None
+        try:
+            fd, tmp_path = tempfile.mkstemp(prefix="ada_wa_", suffix=".mp3")
+            os.close(fd)
+            res = _run_cmd(
+                [edge_bin, "--voice", edge_voice, rate_arg, "--text", clean, "--write-media", tmp_path],
+                timeout=6.0,
+                runner=runner,
+            )
+            if res.returncode == 0 and os.path.isfile(tmp_path) and os.path.getsize(tmp_path) > 256:
+                _run_cmd(["afplay", tmp_path], timeout=25.0, runner=runner)
+                return
+        except Exception:
+            pass
+        finally:
+            if tmp_path:
+                try:
+                    os.unlink(tmp_path)
+                except Exception:
+                    pass
+
+    try:
+        _run_cmd(["/usr/bin/say", "-v", "Paulina", clean], timeout=20.0, runner=runner)
+    except Exception:
+        pass
+
+
+def _format_wa_alert(
+    alerts: list[dict[str, Any]],
+    announce_preview: bool = False,
+    ask_to_read: bool = True,
+) -> str:
+    if not alerts:
+        return ""
+    if len(alerts) == 1:
+        name = str(alerts[0].get("name") or "un contacto favorito")
+        msg = f"Te escribió {name} por WhatsApp."
+        preview = str(alerts[0].get("preview") or "").strip()
+        if announce_preview and preview:
+            return msg + f" Dice: {preview}"
+        if ask_to_read:
+            return msg + " ¿Quieres que te lo lea?"
+        return msg
+    if len(alerts) == 2:
+        n1 = str(alerts[0].get("name") or "un contacto")
+        n2 = str(alerts[1].get("name") or "otro contacto")
+        msg = f"Te escribieron {n1} y {n2} por WhatsApp."
+        return msg + (" ¿Quieres que te los lea?" if (ask_to_read and not announce_preview) else "")
+    n1 = str(alerts[0].get("name") or "un contacto")
+    n2 = str(alerts[1].get("name") or "otro contacto")
+    rest = len(alerts) - 2
+    msg = f"Tienes mensajes nuevos en WhatsApp de {n1}, {n2} y otros {rest}."
+    return msg + (" ¿Quieres que te los lea?" if (ask_to_read and not announce_preview) else "")
+
+
+def _resolve_wa_pending_path(cfg: dict[str, Any]) -> Path:
+    raw = str(cfg.get("whatsapp_pending_path") or "").strip()
+    return Path(raw).expanduser() if raw else WA_PENDING_PATH
+
+
+def save_pending_wa_alert(alerts: list[dict[str, Any]], path: Path = WA_PENDING_PATH) -> None:
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(path.suffix + ".tmp")
+        payload = {"created_at": time.time(), "alerts": list(alerts)}
+        tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        tmp.replace(path)
+    except Exception:
+        pass
+
+
+def load_pending_wa_alert(
+    path: Path = WA_PENDING_PATH,
+    ttl_seconds: int = WA_PENDING_TTL_SECONDS,
+) -> list[dict[str, Any]]:
+    if not path.is_file():
+        return []
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            return []
+        created_at = float(data.get("created_at", 0))
+        if ttl_seconds > 0 and (time.time() - created_at) > ttl_seconds:
+            return []
+        alerts = data.get("alerts")
+        if isinstance(alerts, list):
+            return [a for a in alerts if isinstance(a, dict)]
+    except Exception:
+        pass
+    return []
+
+
+def clear_pending_wa_alert(path: Path = WA_PENDING_PATH) -> None:
+    try:
+        path.unlink(missing_ok=True)
+    except Exception:
+        pass
+
+
+_WA_YES_RE = re.compile(
+    r"^(?:si|si\s+por\s+favor|por\s+favor|claro|dale|va|andale|ok|okay|bueno|"
+    r"leelo|leelos|leemelo|leemelos|lee\s+(?:el\s+mensaje|los\s+mensajes)|"
+    r"dime\s+que\s+dice(?:n)?|que\s+dice(?:n)?)$"
+)
+
+_WA_NO_RE = re.compile(
+    r"^(?:no|no\s+gracias|gracias|luego|despues|mas\s+tarde|ahorita\s+no|"
+    r"ahora\s+no|dejalo(?:\s+asi)?|ignoralo|no\s+hace\s+falta)$"
+)
+
+
+def match_pending_wa_reply(text: str, pending_alerts: list[dict[str, Any]]) -> LocalIntent | None:
+    if not pending_alerts:
+        return None
+    f = fold_text(text)
+    f_clean = re.sub(r"[¿?¡!.,;:]+", " ", f)
+    f_clean = re.sub(r"\s+", " ", f_clean).strip()
+    if not f_clean:
+        return None
+    if _WA_YES_RE.match(f_clean):
+        return LocalIntent("wa_read_pending", {})
+    if _WA_NO_RE.match(f_clean):
+        return LocalIntent("wa_dismiss_pending", {})
+    return None
+
+
+def _whatsapp_watcher_loop(
+    stop_event: threading.Event,
+    busy_event: threading.Event,
+    cfg: dict[str, Any],
+) -> None:
+    """Lightweight mtime-gated watcher for incoming WhatsApp favorite alerts.
+
+    Intentionally does NOT silence alerts during Pomodoro or Social Lock.
+    """
+    last_mtime: float | None = None
+    while not stop_event.is_set():
+        poll_sec = 30
+        try:
+            fw = _load_fetch_whatsapp()
+            if fw is None:
+                stop_event.wait(60)
+                continue
+            db_override, fav_path, _ = _resolve_wa_paths(cfg, fw)
+            fav_cfg = fw.load_favorites_config(fav_path)
+            poll_sec = max(10, min(300, int(fav_cfg.get("poll_seconds", 30))))
+
+            if fav_cfg.get("enabled", True) and fav_cfg.get("favorites"):
+                resolved_db, status = fw.locate_db(db_override)
+                if status == "ok" and resolved_db is not None:
+                    try:
+                        cur_mtime = fw.get_db_mtime(resolved_db)
+                    except Exception:
+                        cur_mtime = None
+                    if cur_mtime is not None and cur_mtime != last_mtime:
+                        last_mtime = cur_mtime
+                        alerts = fw.check_new_favorite_messages(
+                            db_path=db_override,
+                            favorites_path=fav_path,
+                            seen_path=fw.SEEN_PATH,
+                        )
+                        if alerts:
+                            try:
+                                _run_cmd(["/bin/bash", str(ACTIONS_SH), "wa-refresh"], timeout=5.0)
+                            except Exception:
+                                pass
+                            waited = 0.0
+                            while busy_event.is_set() and waited < 5.0 and not stop_event.is_set():
+                                stop_event.wait(0.25)
+                                waited += 0.25
+                            if not stop_event.is_set():
+                                announce_preview = bool(fav_cfg.get("announce_preview", False))
+                                ask_to_read = bool(fav_cfg.get("conversational_read", True)) and not announce_preview
+                                if ask_to_read:
+                                    save_pending_wa_alert(alerts, path=_resolve_wa_pending_path(cfg))
+                                spoken = _format_wa_alert(
+                                    alerts,
+                                    announce_preview=announce_preview,
+                                    ask_to_read=ask_to_read,
+                                )
+                                _speak_proactive(spoken)
+                                if ask_to_read and not stop_event.is_set() and not busy_event.is_set():
+                                    stop_event.wait(0.25)
+                                    if not stop_event.is_set() and not busy_event.is_set():
+                                        try:
+                                            _run_cmd(
+                                                ["/bin/bash", str(SCRIPTS_DIR / "ada" / "ada_ctl.sh"), "voice"],
+                                                timeout=4.0,
+                                            )
+                                        except Exception:
+                                            pass
+        except Exception:
+            pass
+        stop_event.wait(poll_sec)
+
+
+def _parse_num(tok: str) -> int | None:
+    t = fold_text(tok)
+    if t.isdigit():
+        val = int(t)
+        return val if 1 <= val <= 10 else None
+    return _SPANISH_NUM.get(t)
+
+
+def _resolve_memory_path(cfg: dict[str, Any]) -> Path:
+    raw = str(cfg.get("memory_path") or "").strip()
+    return Path(raw).expanduser() if raw else MEMORY_PATH
+
+
+def load_memory_snippet(cfg: dict[str, Any], max_chars: int = 1500) -> str:
+    """Return the most recent non-header lines of Ada's persistent memory file."""
+    path = _resolve_memory_path(cfg)
+    if not path.is_file():
+        return ""
+    try:
+        lines = [
+            ln.strip()
+            for ln in path.read_text(encoding="utf-8").splitlines()
+            if ln.strip() and not ln.strip().startswith("#")
+        ]
+    except Exception:
+        return ""
+    if not lines:
+        return ""
+    selected: list[str] = []
+    total = 0
+    for ln in reversed(lines):
+        add = len(ln) + (1 if selected else 0)
+        if selected and total + add > max_chars:
+            break
+        selected.append(ln)
+        total += add
+    selected.reverse()
+    snippet = "\n".join(selected)
+    if len(snippet) > max_chars:
+        snippet = snippet[-max_chars:]
+    return snippet
+
+
+def get_focused_window_context(
+    runner: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
+) -> str:
+    """Return a concise summary of the currently focused AeroSpace window, or ''."""
+    try:
+        res = _run_cmd(
+            ["aerospace", "list-windows", "--focused", "--format", "%{app-name}|%{window-title}|%{workspace}"],
+            timeout=1.5,
+            runner=runner,
+        )
+    except (subprocess.TimeoutExpired, OSError):
+        return ""
+    except Exception:
+        return ""
+    if res.returncode != 0:
+        return ""
+    line = (res.stdout or "").strip().splitlines()
+    if not line:
+        return ""
+    parts = line[0].split("|")
+    if len(parts) < 3:
+        return ""
+    app = parts[0].strip()
+    ws = parts[-1].strip()
+    title = "|".join(parts[1:-1]).strip()
+    if not app or fold_text(app) == "ada":
+        return ""
+    if len(title) > 120:
+        title = title[:120].rstrip()
+    if title:
+        return f"App enfocada: {app}; ventana: {title}; workspace: {ws}."
+    return f"App enfocada: {app}; workspace: {ws}."
+
+
+def build_context_prefix(
+    cfg: dict[str, Any],
+    include_memory: bool = True,
+    runner: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
+) -> str:
+    """Build optional [Contexto: ...] and [Memoria de Ada ...] prefix for L1/L2 prompts."""
+    chunks: list[str] = []
+    if cfg.get("context_focused_window", True):
+        focused = get_focused_window_context(runner=runner)
+        if focused:
+            chunks.append(f"[Contexto: {focused}]")
+    if include_memory:
+        mem = load_memory_snippet(cfg)
+        if mem:
+            chunks.append(f"[Memoria de Ada (preferencias del usuario): {mem}]")
+    if not chunks:
+        return ""
+    return " ".join(chunks) + " "
+
 
 def match_level0(text: str) -> LocalIntent | None:
     """Deterministically match trivial local macOS / Sequoia commands (0 tokens)."""
@@ -273,6 +744,59 @@ def match_level0(text: str) -> LocalIntent | None:
     f_clean = re.sub(r"\s+", " ", f_clean).strip()
     if not f_clean:
         return None
+
+    # 0a. Persistent memory ("recuerda que ...", preserving original accents; never "recuérdame")
+    m_mem = _MEMORY_ADD_RAW_RE.match(raw.strip(" \t\r\n¿?¡!"))
+    if m_mem:
+        mem_text = m_mem.group(1).strip().rstrip(".").strip()
+        if mem_text:
+            return LocalIntent("memory_add", {"text": mem_text})
+
+    # 0a2. WhatsApp favorites add / remove (preserve accents from raw)
+    raw_trimmed = raw.strip(" \t\r\n¿?¡!.,;:")
+    m_wa_add = _WA_FAV_ADD_RAW_RE.match(raw_trimmed)
+    if m_wa_add:
+        contact = next((g for g in m_wa_add.groups() if g), "").strip(" \t\r\n.,;:")
+        if contact and len(contact.split()) <= 6:
+            return LocalIntent("wa_fav_add", {"name": contact})
+    m_wa_rem = _WA_FAV_REMOVE_RAW_RE.match(raw_trimmed)
+    if m_wa_rem:
+        contact = next((g for g in m_wa_rem.groups() if g), "").strip(" \t\r\n.,;:")
+        if contact and len(contact.split()) <= 6:
+            return LocalIntent("wa_fav_remove", {"name": contact})
+
+    # 0a3. WhatsApp open chat / last message from contact (before 9-word / agentic guards)
+    m_wa_open = _WA_OPEN_RAW_RE.match(raw_trimmed)
+    if m_wa_open:
+        contact = m_wa_open.group(1).strip(" \t\r\n.,;:")
+        if contact and len(contact.split()) <= 6:
+            return LocalIntent("wa_open", {"name": contact})
+    m_wa_last = _WA_LAST_FROM_RAW_RE.match(raw_trimmed)
+    if m_wa_last:
+        contact = next((g for g in m_wa_last.groups() if g), "").strip(" \t\r\n.,;:")
+        if contact and len(contact.split()) <= 6:
+            return LocalIntent("wa_last_from", {"name": contact})
+
+    # 0b. One-phrase routines ("modo estudio", "modo descanso")
+    if re.match(
+        r"^(?:(?:activa|pon|inicia|entra\s+en|empieza)\s+)?(?:el\s+)?modo\s+(?:estudio|estudiar|foco|concentracion|enfoque)$",
+        f_clean,
+    ):
+        return LocalIntent("routine", {"name": "estudio"})
+    if re.match(
+        r"^(?:(?:activa|pon|inicia|entra\s+en)\s+)?(?:el\s+)?modo\s+(?:descanso|relax|break)$",
+        f_clean,
+    ) or re.match(
+        r"^(?:termina|sal\s+del|desactiva|apaga)\s+(?:el\s+)?modo\s+(?:estudio|foco|concentracion)$",
+        f_clean,
+    ):
+        return LocalIntent("routine", {"name": "descanso"})
+
+    # 0c. Quick app shortcut that may contain " y " ("abre geometría y física")
+    if re.match(r"^(?:abre|abrir)\s+(?:geometria|geometry)(?:\s+(?:y|and)\s+fisica)?$", f_clean):
+        return LocalIntent("open_geometry", {})
+    if re.match(r"^(?:abre|abrir)\s+(?:el\s+)?piano$", f_clean):
+        return LocalIntent("open_piano", {})
 
     # 1. Explicit music search/play allows longer song names (e.g., "pon música lofi hip hop beats")
     m_play = re.match(
@@ -312,10 +836,50 @@ def match_level0(text: str) -> LocalIntent | None:
         return LocalIntent("open_calendar", {})
     if re.match(r"^(?:abre|abrir)\s+kandly$", f_clean):
         return LocalIntent("open_kandly", {})
+    if re.match(r"^(?:abre|abrir)\s+whatsapp$", f_clean):
+        return LocalIntent("wa_open", {"name": ""})
+    if re.match(
+        r"^(?:(?:ver|dime|cuales\s+son|quienes\s+son)\s+)?(?:mis\s+|la\s+lista\s+de\s+|lista\s+de\s+)?favoritos\s+de\s+whatsapp$",
+        f_clean,
+    ) or re.match(r"^de\s+quien(?:es)?\s+me\s+avisas\s+en\s+whatsapp$", f_clean):
+        return LocalIntent("wa_fav_list", {})
+    if re.match(
+        r"^(?:leelo|leelos|lee\s+(?:el\s+mensaje|los\s+mensajes)(?:\s+de\s+whatsapp)?|"
+        r"leeme\s+(?:el\s+mensaje|los\s+mensajes)(?:\s+de\s+whatsapp)?)$",
+        f_clean,
+    ):
+        return LocalIntent("wa_read_pending", {})
+    if re.match(
+        r"^(?:tengo\s+(?:mensajes\s+(?:nuevos\s+|sin\s+leer\s+)?(?:de|en)\s+)?whatsapp|"
+        r"mensajes\s+(?:nuevos\s+|sin\s+leer\s+)?(?:de|en)\s+whatsapp|"
+        r"revisa\s+(?:mi\s+|el\s+)?whatsapp|"
+        r"quien\s+me\s+escribio(?:\s+(?:en|por)\s+whatsapp)?)$",
+        f_clean,
+    ):
+        return LocalIntent("wa_unread", {})
     if re.search(r"\b(libera\s+(?:la\s+)?ram|descarga\s+(?:los\s+)?modelos)\b.*\bkandly\b", f_clean) or re.search(
         r"\bkandly\b.*\b(libera|descarga\s+modelos)\b", f_clean
     ):
         return LocalIntent("kandly_unload", {})
+
+    # System health check (before agentic guard)
+    if re.match(
+        r"^(?:todo\s+bien|esta\s+todo\s+bien|revisa\s+(?:el\s+)?sistema|"
+        r"estado\s+del\s+sistema|diagnostico(?:\s+del\s+sistema)?|"
+        r"como\s+esta\s+(?:el\s+)?(?:sistema|mac))$",
+        f_clean,
+    ):
+        return LocalIntent("health_check", {})
+
+    # AeroSpace workspace switch (before agentic guard)
+    m_ws = re.match(
+        r"^(?:(?:ve|ir|cambia|cambiate|pasa|llevame)\s+)?(?:(?:al|a\s+el|a)\s+)?(?:workspace|escritorio|espacio)\s+(\S+)$",
+        f_clean,
+    )
+    if m_ws:
+        n = _parse_num(m_ws.group(1))
+        if n is not None:
+            return LocalIntent("aerospace_workspace", {"n": n})
 
     # Now apply agentic & informational-question guards
     if _AGENTIC_GUARD_RE.search(f_clean) or _INFO_QUESTION_RE.search(f_clean):
@@ -428,6 +992,26 @@ def match_level0(text: str) -> LocalIntent | None:
     # Wallpaper
     if re.search(r"\b(cambia|siguiente|rota|nuevo)\s+(?:el\s+)?(?:wallpaper|fondo(?:\s+de\s+pantalla)?)\b", f_clean):
         return LocalIntent("wallpaper_next", {})
+
+    # Bluetooth connect / disconnect (does not collide with find-buds verbs)
+    m_bt = re.match(
+        r"^(conecta|conectar|desconecta|desconectar)\s+(?:mis\s+|los\s+|el\s+|la\s+)?(audifonos|auriculares|earbuds|bocina|buds)?\s*(.*)$",
+        f_clean,
+    )
+    if m_bt:
+        verb, dev_word, tail = m_bt.group(1), m_bt.group(2), m_bt.group(3).strip()
+        if dev_word or tail:
+            action = "bt_connect" if verb.startswith("conecta") else "bt_disconnect"
+            return LocalIntent(action, {"name": tail})
+
+    # Audio EQ preset (MUST precede audio_eq_toggle!)
+    m_eqp = re.match(
+        r"^(?:(?:pon|cambia|activa)\s+)?(?:el\s+)?(?:preset|ecualizador|eq)\s+(?:en\s+|a\s+|modo\s+)?(standard|estandar|bass boost|bajos|vocal|voz|acoustic|acustico|studio|estudio|night|noche)$",
+        f_clean,
+    )
+    if m_eqp:
+        preset = _EQ_PRESET_MAP[m_eqp.group(1)]
+        return LocalIntent("audio_eq_preset", {"preset": preset})
 
     # Audio EQ / Mic lock / Find buds
     if f_clean in ("ecualizador", "eq") or re.search(
@@ -562,12 +1146,21 @@ def _get_volume(runner: Callable[..., subprocess.CompletedProcess[str]] = subpro
     return level, muted
 
 
+def _port_open(port: int, timeout: float = 0.4) -> bool:
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=timeout):
+            return True
+    except Exception:
+        return False
+
+
 def execute_level0(
     intent: LocalIntent,
     cfg: dict[str, Any],
     runner: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
     http_post: Callable[[str, dict[str, Any], float], dict[str, Any] | None] = _http_post_json,
     session_path: Path = SESSION_PATH,
+    port_open: Callable[[int], bool] = _port_open,
 ) -> str:
     action = intent.action
     p = intent.params
@@ -626,6 +1219,20 @@ def execute_level0(
         if "⏸" in out:
             return "Pomodoro en pausa."
         return "Pomodoro en marcha."
+
+    if action == "pomo_start":
+        res = _run_cmd([str(BIN_DIR / "sequoia-pomo"), "status"], timeout=5.0, runner=runner)
+        out = (res.stdout or "").strip()
+        if not out or "⏸" in out:
+            _run_cmd(["/bin/bash", str(ACTIONS_SH), "pomo-toggle"], timeout=8.0, runner=runner)
+        return "Pomodoro en marcha."
+
+    if action == "pomo_pause":
+        res = _run_cmd([str(BIN_DIR / "sequoia-pomo"), "status"], timeout=5.0, runner=runner)
+        out = (res.stdout or "").strip()
+        if out and "⏸" not in out:
+            _run_cmd(["/bin/bash", str(ACTIONS_SH), "pomo-toggle"], timeout=8.0, runner=runner)
+        return "Pomodoro en pausa."
 
     if action == "pomo_skip":
         _run_cmd(["/bin/bash", str(ACTIONS_SH), "pomo-skip"], timeout=8.0, runner=runner)
@@ -741,6 +1348,182 @@ def execute_level0(
         _run_cmd(["/bin/bash", str(ACTIONS_SH), "audio-eq-toggle"], timeout=8.0, runner=runner)
         return "Cambié el estado del ecualizador."
 
+    if action == "audio_eq_preset":
+        preset = str(p.get("preset") or "Standard")
+        _run_cmd(["/bin/bash", str(ACTIONS_SH), "audio-eq-preset", preset], timeout=8.0, runner=runner)
+        return f"Ecualizador en modo {preset}."
+
+    if action == "aerospace_workspace":
+        n = int(p["n"])
+        _run_cmd(["aerospace", "workspace", str(n)], timeout=4.0, runner=runner)
+        return f"Listo, workspace {n}."
+
+    if action in ("bt_connect", "bt_disconnect"):
+        res = _run_cmd(["/opt/homebrew/bin/blueutil", "--paired", "--format", "json"], timeout=6.0, runner=runner)
+        try:
+            paired = json.loads(res.stdout or "[]")
+            if not isinstance(paired, list):
+                paired = []
+        except Exception:
+            paired = []
+        candidates = [d for d in paired if isinstance(d, dict) and d.get("address")]
+        query_name = fold_text(str(p.get("name") or ""))
+        target: dict[str, Any] | None = None
+        if query_name:
+            for d in candidates:
+                if query_name in fold_text(str(d.get("name") or "")):
+                    target = d
+                    break
+        else:
+            default_name = fold_text(str(cfg.get("default_bt_device") or ""))
+            if default_name:
+                for d in candidates:
+                    if default_name in fold_text(str(d.get("name") or "")):
+                        target = d
+                        break
+            if target is None and action == "bt_disconnect":
+                for d in candidates:
+                    if d.get("connected") and _BT_AUDIO_KW_RE.search(fold_text(str(d.get("name") or ""))):
+                        target = d
+                        break
+                if target is None:
+                    for d in candidates:
+                        if d.get("connected"):
+                            target = d
+                            break
+            if target is None:
+                for d in candidates:
+                    if _BT_AUDIO_KW_RE.search(fold_text(str(d.get("name") or ""))):
+                        target = d
+                        break
+        if target is None:
+            return "No encontré esos audífonos entre tus dispositivos emparejados."
+        addr = str(target["address"])
+        dev_name = str(target.get("name") or addr)
+        if action == "bt_connect":
+            _run_cmd(["/bin/bash", str(ACTIONS_SH), "audio-bt-connect", addr, dev_name], timeout=12.0, runner=runner)
+            return f"Conectando tus {dev_name}."
+        _run_cmd(["/bin/bash", str(ACTIONS_SH), "audio-bt-disconnect", addr], timeout=12.0, runner=runner)
+        return f"Desconecté {dev_name}."
+
+    if action == "open_geometry":
+        _run_cmd(["/bin/bash", str(ACTIONS_SH), "open-geometry-nvim"], timeout=8.0, runner=runner)
+        return "Abriendo Geometría y Física."
+
+    if action == "open_piano":
+        _run_cmd(["/bin/bash", str(ACTIONS_SH), "open-piano"], timeout=8.0, runner=runner)
+        return "Abriendo Piano Studio."
+
+    if action == "memory_add":
+        mem_text = str(p.get("text") or "").strip()
+        path = _resolve_memory_path(cfg)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if not path.is_file():
+            path.write_text(MEMORY_TEMPLATE, encoding="utf-8")
+        existing = path.read_text(encoding="utf-8")
+        sep = "" if (not existing or existing.endswith("\n")) else "\n"
+        today = datetime.date.today().isoformat()
+        with path.open("a", encoding="utf-8") as fh:
+            fh.write(f"{sep}- {mem_text} ({today})\n")
+        return "Listo, lo guardé en mi memoria."
+
+    if action == "routine":
+        name = str(p.get("name") or "")
+        cfg_routines = cfg.get("routines") if isinstance(cfg.get("routines"), dict) else None
+        steps = (cfg_routines.get(name) if cfg_routines else None) or DEFAULT_ROUTINES.get(name, [])
+        failures = 0
+        for step in steps:
+            if not isinstance(step, dict) or not step.get("action"):
+                continue
+            try:
+                execute_level0(
+                    LocalIntent(str(step["action"]), dict(step.get("params") or {})),
+                    cfg,
+                    runner=runner,
+                    http_post=http_post,
+                    session_path=session_path,
+                    port_open=port_open,
+                )
+            except Exception:
+                failures += 1
+        try:
+            _run_cmd(["osascript", "-e", 'tell application id "tracesOf.Uebersicht" to refresh'], timeout=4.0, runner=runner)
+        except Exception:
+            pass
+        if name == "estudio":
+            msg = "Modo estudio listo: lectura, bloqueo de redes, Pomodoro, ecualizador de estudio y música lofi."
+        elif name == "descanso":
+            msg = "Modo descanso: pausé el Pomodoro, quité el bloqueo y el modo lectura, y detuve la música."
+        else:
+            msg = f"Rutina {name} lista."
+        if failures > 0:
+            msg += " Algunos pasos fallaron."
+        return msg
+
+    if action == "health_check":
+        issues: list[str] = []
+        info_notes: list[str] = []
+        try:
+            kandly_ok = bool(port_open(8765))
+        except Exception:
+            kandly_ok = False
+        try:
+            yt_ok = bool(port_open(8767))
+        except Exception:
+            yt_ok = False
+        if not kandly_ok and not yt_ok:
+            info_notes.append("Kandly y el reproductor están apagados.")
+        elif not kandly_ok:
+            info_notes.append("Kandly está apagado.")
+        elif not yt_ok:
+            info_notes.append("El reproductor está apagado.")
+
+        try:
+            ub = _run_cmd(["pgrep", "-f", r"bersicht\.app/Contents/MacOS"], timeout=4.0, runner=runner)
+            if ub.returncode != 0:
+                issues.append("Übersicht no está corriendo")
+        except Exception:
+            issues.append("Übersicht no está corriendo")
+
+        try:
+            sa = _run_cmd(["SwitchAudioSource", "-a", "-t", "output"], timeout=4.0, runner=runner)
+            if sa.returncode != 0 or "blackhole" not in (sa.stdout or "").lower():
+                issues.append("no encuentro BlackHole")
+        except Exception:
+            issues.append("no encuentro BlackHole")
+
+        try:
+            agy_bin = str(cfg.get("agy_bin") or "agy")
+            srv = _run_cmd([agy_bin, "server", "status"], timeout=6.0, runner=runner)
+            if srv.returncode != 0 or "Status: running" not in (srv.stdout or ""):
+                issues.append("el servidor de Antigravity está caído")
+        except Exception:
+            issues.append("el servidor de Antigravity está caído")
+
+        mem_free: int | None = None
+        try:
+            mp = _run_cmd(["memory_pressure", "-Q"], timeout=4.0, runner=runner)
+            m_mem = re.search(r"(\d+)%", mp.stdout or "")
+            if m_mem:
+                mem_free = int(m_mem.group(1))
+                if mem_free < 20:
+                    issues.append(f"memoria libre baja, {mem_free} por ciento")
+        except Exception:
+            pass
+
+        if not issues:
+            parts = ["Todo en orden."]
+            if mem_free is not None:
+                parts.append(f"Tienes {mem_free} por ciento de memoria libre.")
+            parts.extend(info_notes)
+            return " ".join(parts)
+
+        parts = [f"Encontré detalles: {', '.join(issues)}."]
+        if mem_free is not None and mem_free >= 20:
+            parts.append(f"Memoria libre al {mem_free} por ciento.")
+        parts.extend(info_notes)
+        return " ".join(parts)
+
     if action == "audio_mic_toggle":
         _run_cmd(["/bin/bash", str(ACTIONS_SH), "audio-toggle-mic"], timeout=8.0, runner=runner)
         return "Cambié el bloqueo del micrófono."
@@ -763,6 +1546,144 @@ def execute_level0(
     if action == "open_kandly":
         _run_cmd(["/bin/bash", str(ACTIONS_SH), "kandly-open-web"], timeout=8.0, runner=runner)
         return "Abriendo Kandly."
+
+    if action == "wa_fav_add":
+        fw = _load_fetch_whatsapp()
+        if fw is None:
+            return "No pude cargar el módulo de WhatsApp."
+        _, fav_path, cache_path = _resolve_wa_paths(cfg, fw)
+        name = str(p.get("name") or "").strip()
+        fw.add_favorite(name, path=fav_path, cache_path=cache_path)
+        try:
+            _run_cmd(["/bin/bash", str(ACTIONS_SH), "wa-refresh"], timeout=5.0, runner=runner)
+        except Exception:
+            pass
+        return f"Listo, agregué a {name} a tus favoritos de WhatsApp. Te avisaré cuando te escriba."
+
+    if action == "wa_fav_remove":
+        fw = _load_fetch_whatsapp()
+        if fw is None:
+            return "No pude cargar el módulo de WhatsApp."
+        _, fav_path, cache_path = _resolve_wa_paths(cfg, fw)
+        name = str(p.get("name") or "").strip()
+        removed, _ = fw.remove_favorite(name, path=fav_path, cache_path=cache_path)
+        if not removed:
+            return f"No encontré a {name} en tus favoritos de WhatsApp."
+        try:
+            _run_cmd(["/bin/bash", str(ACTIONS_SH), "wa-refresh"], timeout=5.0, runner=runner)
+        except Exception:
+            pass
+        return f"Listo, quité a {name} de tus favoritos de WhatsApp."
+
+    if action == "wa_fav_list":
+        fw = _load_fetch_whatsapp()
+        if fw is None:
+            return "No pude cargar el módulo de WhatsApp."
+        _, fav_path, _ = _resolve_wa_paths(cfg, fw)
+        favs = list(fw.load_favorites_config(fav_path).get("favorites") or [])
+        if not favs:
+            return "Todavía no tienes contactos favoritos en WhatsApp. Puedes decir: avísame cuando me escriba tal persona, o marcar la estrella en el widget."
+        if len(favs) == 1:
+            return f"Te aviso cuando te escriba {favs[0]} en WhatsApp."
+        joined = ", ".join(favs[:-1]) + f" y {favs[-1]}"
+        return f"Tus favoritos de WhatsApp son {joined}."
+
+    if action == "wa_unread":
+        fw = _load_fetch_whatsapp()
+        if fw is None:
+            return "No pude cargar el módulo de WhatsApp."
+        db_override, fav_path, cache_path = _resolve_wa_paths(cfg, fw)
+        data = fw.fetch_recent_chats(limit=15, db_path=db_override, favorites_path=fav_path, cache_path=cache_path, force=True)
+        status = data.get("status")
+        if status == "permission_denied":
+            return "Todavía necesito permiso de acceso total al disco para Ada en Configuración del Sistema para leer WhatsApp."
+        if status == "not_signed_in":
+            return "Abre WhatsApp e inicia sesión para que pueda leer tus chats."
+        if status != "ok":
+            return "No pude leer tus mensajes de WhatsApp en este momento."
+        chats = list(data.get("chats") or [])
+        unread_chats = [c for c in chats if int(c.get("unread") or 0) > 0]
+        if not unread_chats:
+            if chats:
+                top = chats[0]
+                return f"No tienes mensajes sin leer en WhatsApp. El chat más reciente es de {top.get('name')}."
+            return "No tienes mensajes sin leer en WhatsApp."
+        if len(unread_chats) == 1:
+            c = unread_chats[0]
+            count = int(c.get("unread") or 1)
+            plural = "mensaje sin leer" if count == 1 else f"{count} mensajes sin leer"
+            preview = str(c.get("preview") or "").strip()
+            msg = f"Tienes {plural} de {c.get('name')}."
+            if preview:
+                msg += f" Dice: {preview}"
+            return msg
+        names = [str(c.get("name") or "un chat") for c in unread_chats[:4]]
+        total_u = int(data.get("unread_total") or sum(int(c.get("unread") or 0) for c in unread_chats))
+        names_str = ", ".join(names[:-1]) + f" y {names[-1]}"
+        return f"Tienes {total_u} mensajes sin leer en WhatsApp, de {names_str}."
+
+    if action == "wa_last_from":
+        fw = _load_fetch_whatsapp()
+        if fw is None:
+            return "No pude cargar el módulo de WhatsApp."
+        db_override, fav_path, cache_path = _resolve_wa_paths(cfg, fw)
+        name_q = str(p.get("name") or "").strip()
+        data = fw.fetch_recent_chats(limit=40, db_path=db_override, favorites_path=fav_path, cache_path=cache_path, force=True)
+        status = data.get("status")
+        if status == "permission_denied":
+            return "Todavía necesito permiso de acceso total al disco para Ada en Configuración del Sistema para leer WhatsApp."
+        if status == "not_signed_in":
+            return "Abre WhatsApp e inicia sesión para que pueda leer tus chats."
+        target_f = fold_text(name_q)
+        match_chat = None
+        for c in data.get("chats") or []:
+            cname_f = fold_text(str(c.get("name") or ""))
+            if target_f and (target_f in cname_f or (len(cname_f) >= 2 and cname_f in target_f)):
+                match_chat = c
+                break
+        if match_chat is None:
+            return f"No encontré un chat reciente con {name_q} en WhatsApp."
+        preview = str(match_chat.get("preview") or "").strip()
+        tlabel = str(match_chat.get("time_label") or "").strip()
+        who = "Tú enviaste" if match_chat.get("from_me") else f"{match_chat.get('name')} escribió"
+        when = f" hace {tlabel}" if tlabel and tlabel not in ("ahora", "ayer") else (f" {tlabel}" if tlabel in ("ahora", "ayer") else "")
+        return f"En el chat con {match_chat.get('name')}, {who}{when}: {preview}"
+
+    if action == "wa_read_pending":
+        pending_path = _resolve_wa_pending_path(cfg)
+        alerts = load_pending_wa_alert(pending_path)
+        clear_pending_wa_alert(pending_path)
+        if not alerts:
+            return "No tengo ningún mensaje reciente pendiente por leer."
+        if len(alerts) == 1:
+            name = str(alerts[0].get("name") or "Tu contacto")
+            preview = str(alerts[0].get("preview") or "").strip()
+            return f"{name} dice: {preview}"
+        parts = [f"{a.get('name', 'Contacto')} dice: {a.get('preview', '')}" for a in alerts]
+        return ". ".join(parts) + "."
+
+    if action == "wa_dismiss_pending":
+        clear_pending_wa_alert(_resolve_wa_pending_path(cfg))
+        return "Entendido, no lo leo."
+
+    if action == "wa_open":
+        name_q = str(p.get("name") or "").strip()
+        jid = ""
+        if name_q:
+            fw = _load_fetch_whatsapp()
+            if fw is not None:
+                db_override, fav_path, cache_path = _resolve_wa_paths(cfg, fw)
+                data = fw.fetch_recent_chats(limit=40, db_path=db_override, favorites_path=fav_path, cache_path=cache_path)
+                target_f = fold_text(name_q)
+                for c in data.get("chats") or []:
+                    cname_f = fold_text(str(c.get("name") or ""))
+                    if target_f and (target_f in cname_f or (len(cname_f) >= 2 and cname_f in target_f)):
+                        jid = str(c.get("jid") or "")
+                        break
+        _run_cmd(["/bin/bash", str(ACTIONS_SH), "wa-open-chat", jid], timeout=8.0, runner=runner)
+        if name_q:
+            return f"Abriendo WhatsApp con {name_q}." if jid else f"Abriendo WhatsApp. No encontré el chat de {name_q} en recientes."
+        return "Abriendo WhatsApp."
 
     if action == "kandly_unload":
         _run_cmd(["/bin/bash", str(ACTIONS_SH), "kandly-unload-models"], timeout=8.0, runner=runner)
@@ -826,7 +1747,8 @@ def invoke_agy(
     timeout_sec = int(
         cfg.get("level2_timeout_seconds", 240) if tier == 2 else cfg.get("level1_timeout_seconds", 90)
     )
-    voice_prompt = f"[ADA_VOICE] {prompt}"
+    ctx_prefix = build_context_prefix(cfg, include_memory=(conversation_id is None), runner=runner)
+    voice_prompt = f"[ADA_VOICE] {ctx_prefix}{prompt}"
     cmd = [
         agy_bin,
         "-p",
@@ -884,6 +1806,7 @@ def route_query(
     session_path: Path = SESSION_PATH,
     runner: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
     http_post: Callable[[str, dict[str, Any], float], dict[str, Any] | None] = _http_post_json,
+    port_open: Callable[[int], bool] = _port_open,
 ) -> dict[str, Any]:
     t0 = time.monotonic()
     cfg = cfg or load_config()
@@ -934,7 +1857,8 @@ def route_query(
 
     # Level 0 Fast-Path (unless forced to Level 1 or Level 2)
     if not is_deep and force_tier not in (1, 2):
-        local_intent = match_level0(cleaned)
+        pending_alerts = load_pending_wa_alert(_resolve_wa_pending_path(cfg))
+        local_intent = match_pending_wa_reply(cleaned, pending_alerts) or match_level0(cleaned)
         if local_intent is not None:
             try:
                 reply = execute_level0(
@@ -943,6 +1867,7 @@ def route_query(
                     runner=runner,
                     http_post=http_post,
                     session_path=session_path,
+                    port_open=port_open,
                 )
             except subprocess.TimeoutExpired:
                 return {
@@ -1095,15 +2020,18 @@ class WarmAgySession:
         cfg: dict[str, Any],
         session_path: Path = SESSION_PATH,
         popen_fn: Callable[..., subprocess.Popen[str]] = subprocess.Popen,
+        runner: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
     ) -> None:
         self.cfg = cfg
         self.session_path = session_path
         self.popen_fn = popen_fn
+        self.runner = runner
         self._lock = threading.Lock()
         self._proc: subprocess.Popen[str] | None = None
         self._conversation_id: str | None = None
         self._started_at: float = 0.0
         self._use_agent: bool = True
+        self._memory_sent: bool = False
 
     def _build_cmd(self, use_agent: bool) -> list[str]:
         agy_bin = str(self.cfg.get("agy_bin") or "agy")
@@ -1134,6 +2062,7 @@ class WarmAgySession:
         proc = self._proc
         self._proc = None
         self._conversation_id = None
+        self._memory_sent = False
         if proc is None:
             return
         try:
@@ -1238,13 +2167,19 @@ class WarmAgySession:
             timeout_sec = float(
                 timeout if timeout is not None else self.cfg.get("level1_timeout_seconds", 90)
             )
+            ctx_prefix = build_context_prefix(
+                self.cfg,
+                include_memory=not self._memory_sent,
+                runner=self.runner,
+            )
             payload = json.dumps(
-                {"event": "user", "message": {"content": f"[ADA_VOICE] {prompt}"}},
+                {"event": "user", "message": {"content": f"[ADA_VOICE] {ctx_prefix}{prompt}"}},
                 ensure_ascii=False,
             )
             try:
                 proc.stdin.write(payload + "\n")
                 proc.stdin.flush()
+                self._memory_sent = True
             except Exception as exc:
                 self._kill_proc_locked()
                 return False, "", None, f"Error escribiendo a Antigravity: {exc}"
@@ -1326,6 +2261,8 @@ def run_worker_loop(cfg: dict[str, Any], session_path: Path = SESSION_PATH) -> i
     """Persistent NDJSON worker loop used by Ada.app for sub-second streaming Level 1 replies."""
     warm = WarmAgySession(cfg, session_path=session_path)
     out_lock = threading.Lock()
+    stop_watcher = threading.Event()
+    busy_event = threading.Event()
 
     def emit(obj: dict[str, Any]) -> None:
         with out_lock:
@@ -1333,6 +2270,7 @@ def run_worker_loop(cfg: dict[str, Any], session_path: Path = SESSION_PATH) -> i
             sys.stdout.flush()
 
     def _worker_sig(_signum: int, _frame: Any) -> None:
+        stop_watcher.set()
         warm.shutdown()
         _terminate_active_children()
         raise SystemExit(143)
@@ -1342,6 +2280,12 @@ def run_worker_loop(cfg: dict[str, Any], session_path: Path = SESSION_PATH) -> i
 
     # Pre-warm agy immediately in background so the user doesn't pay startup latency.
     threading.Thread(target=warm.ensure_started, daemon=True).start()
+    # Lightweight mtime-gated WhatsApp favorites watcher (no extra daemon process).
+    threading.Thread(
+        target=_whatsapp_watcher_loop,
+        args=(stop_watcher, busy_event, cfg),
+        daemon=True,
+    ).start()
     emit({"event": "ready"})
 
     try:
@@ -1430,59 +2374,65 @@ def run_worker_loop(cfg: dict[str, Any], session_path: Path = SESSION_PATH) -> i
                 continue
 
             is_deep, _ = detect_level2(cleaned, force_deep=force_deep)
-            if not is_deep:
-                local_intent = match_level0(cleaned)
-                if local_intent is not None:
-                    res = route_query(cleaned, force_deep=False, cfg=cfg, session_path=session_path)
-                    res["id"] = req_id
-                    res["event"] = "result"
-                    emit(res)
-                    continue
+            busy_event.set()
+            try:
+                if not is_deep:
+                    pending_alerts = load_pending_wa_alert(_resolve_wa_pending_path(cfg))
+                    local_intent = match_pending_wa_reply(cleaned, pending_alerts) or match_level0(cleaned)
+                    if local_intent is not None:
+                        res = route_query(cleaned, force_deep=False, cfg=cfg, session_path=session_path)
+                        res["id"] = req_id
+                        res["event"] = "result"
+                        emit(res)
+                        continue
 
-                ok, resp_text, conv_id, err = warm.ask(
-                    cleaned,
-                    on_delta=lambda txt, rid=req_id: emit({"id": rid, "event": "delta", "text": txt}),
-                    on_status=lambda msg, rid=req_id: emit({"id": rid, "event": "status", "text": msg}),
-                )
-                if ok:
-                    display_text = resp_text or "Listo."
-                    spoken_text = sanitize_for_speech(
-                        display_text, max_chars=int(cfg.get("max_spoken_chars", 650))
+                    ok, resp_text, conv_id, err = warm.ask(
+                        cleaned,
+                        on_delta=lambda txt, rid=req_id: emit({"id": rid, "event": "delta", "text": txt}),
+                        on_status=lambda msg, rid=req_id: emit({"id": rid, "event": "status", "text": msg}),
                     )
-                    emit({
-                        "id": req_id,
-                        "event": "result",
-                        "ok": True,
-                        "tier": 1,
-                        "model": str(cfg.get("level1_model") or "gemini-4-hydrogen-low"),
-                        "conversation_id": conv_id,
-                        "display_text": display_text,
-                        "spoken_text": spoken_text,
-                        "elapsed_seconds": round(time.monotonic() - t0, 3),
-                    })
+                    if ok:
+                        display_text = resp_text or "Listo."
+                        spoken_text = sanitize_for_speech(
+                            display_text, max_chars=int(cfg.get("max_spoken_chars", 650))
+                        )
+                        emit({
+                            "id": req_id,
+                            "event": "result",
+                            "ok": True,
+                            "tier": 1,
+                            "model": str(cfg.get("level1_model") or "gemini-4-hydrogen-low"),
+                            "conversation_id": conv_id,
+                            "display_text": display_text,
+                            "spoken_text": spoken_text,
+                            "elapsed_seconds": round(time.monotonic() - t0, 3),
+                        })
+                        continue
+
+                    # Retry once via standard route_query fallback if warm stream fails
+                    fallback_res = route_query(cleaned, force_tier=1, cfg=cfg, session_path=session_path)
+                    if not fallback_res.get("ok") and err:
+                        fallback_res["error"] = err
+                    fallback_res["id"] = req_id
+                    fallback_res["event"] = "result"
+                    emit(fallback_res)
                     continue
 
-                # Retry once via standard route_query fallback if warm stream fails
-                fallback_res = route_query(cleaned, force_tier=1, cfg=cfg, session_path=session_path)
-                if not fallback_res.get("ok") and err:
-                    fallback_res["error"] = err
-                fallback_res["id"] = req_id
-                fallback_res["event"] = "result"
-                emit(fallback_res)
-                continue
-
-            # Level 2 deep reasoning keeps the warm conversation_id via session.json (--resume)
-            res = route_query(
-                cleaned,
-                force_deep=True,
-                escalate_last=escalate_last,
-                cfg=cfg,
-                session_path=session_path,
-            )
-            res["id"] = req_id
-            res["event"] = "result"
-            emit(res)
+                # Level 2 deep reasoning keeps the warm conversation_id via session.json (--resume)
+                res = route_query(
+                    cleaned,
+                    force_deep=True,
+                    escalate_last=escalate_last,
+                    cfg=cfg,
+                    session_path=session_path,
+                )
+                res["id"] = req_id
+                res["event"] = "result"
+                emit(res)
+            finally:
+                busy_event.clear()
     finally:
+        stop_watcher.set()
         warm.shutdown()
     return 0
 
@@ -1570,4 +2520,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    _rust_bin = BIN_DIR / "sequoia-ada"
+    if os.environ.get("ADA_USE_PYTHON") != "1" and _rust_bin.is_file() and os.access(str(_rust_bin), os.X_OK):
+        os.execv(str(_rust_bin), [str(_rust_bin)] + sys.argv[1:])
     raise SystemExit(main())
