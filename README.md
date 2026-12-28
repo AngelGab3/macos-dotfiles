@@ -1,8 +1,15 @@
 # Dotfiles | macOS + AeroSpace
 
 <div align="center">
-  <!-- <img src="assets/desktop.png" alt="Desktop Preview" width="100%"> -->
-  <br>
+  <img src="assets/desktop-system.jpg" alt="Sequoia Desktop & Liquid Glass Dock" width="100%">
+  <br><br>
+  <p>
+    <img src="https://img.shields.io/badge/macOS-Apple%20Silicon-111111?style=flat-square&logo=apple&logoColor=white" alt="macOS Apple Silicon">
+    <img src="https://img.shields.io/badge/WM-AeroSpace-282930?style=flat-square" alt="AeroSpace">
+    <img src="https://img.shields.io/badge/Suite-Rust%20Native-1c6b94?style=flat-square&logo=rust&logoColor=white" alt="Rust Suite">
+    <img src="https://img.shields.io/badge/Theme-Pywal16-454752?style=flat-square" alt="Pywal16">
+    <img src="https://img.shields.io/badge/Widgets-%C3%9Cbersicht-8a2d78?style=flat-square" alt="Übersicht">
+  </p>
   <p><i>"Minimalismo funcional, precisión en teclado y estética adaptativa en macOS."</i></p>
 </div>
 
@@ -31,7 +38,8 @@ Configuración modular de macOS orientada al uso intensivo del teclado y gestion
 | **Launcher** | **Raycast** | Lanzador rápido de aplicaciones y comandos |
 | **Editor** | **Neovim (LazyVim)** | `pywal.nvim`, `obsidian.nvim`, `tinymist`, `typst-preview.nvim` y puente `kandly` |
 | **Escritura & PDF** | **Obsidian + Typst + Skim** | Notas Markdown/Zettelkasten, compilación automática al guardar en `.typ` y vista en Skim / Sioyek |
-| **Widgets de escritorio** | **Übersicht** | Dock inferior flotante *Liquid Glass* (`sequoia-dock`) y accesos rápidos (`quick-folders`) |
+| **Widgets de escritorio** | **Übersicht** | `sequoia-dock`, `youtube-orb`, `math-clock`, `quick-folders`, `flashcards` y `whatsapp` |
+| **Suite nativa en Rust** | **Workspace `rust/`** | `sequoia-dj`, `sequoia-yt`, `sequoia-finder`, `sequoia-comandos`, `sequoia-ada`, `sequoia-live`, `sequoia-notebook`, `sequoia-pomo`, `sequoia-lock` y `sequoia-fetch` |
 | **Monitorización** | **`btop` + `fastfetch`** | Monitor de sistema con tema Pywal y resumen visual con logo `kitty-direct` |
 | **Git & GitHub** | **`lazygit` + `gh` + `delta`** | Flujo Git en terminal (`lg`) con diffs mejorados |
 | **Asistente CLI** | **Antigravity CLI** (`agy`) | Sesiones interactivas (`agy`/`ag`/`ai`), consultas rápidas (`ask`) y revisión de diffs (`gdiff`) |
@@ -56,8 +64,19 @@ Configuración modular de macOS orientada al uso intensivo del teclado y gestion
   * **Audio:** gestión de equipos Bluetooth de audio (batería en vivo vía `pmset`, conectar/desconectar vía `blueutil`, cambio de salida vía `SwitchAudioSource`, bloqueo de micrófono interno MacBook), **Encontrar auriculares** (`Izq`/`Der`/`Ambos`) y **Ecualizador global de 8 bandas** (`64..8k Hz` + 6 presets) vía motor Swift CoreAudio/`AVAudioUnitEQ` sobre `BlackHole 2ch`.
   * **Sistema:** IP local (clic para copiar), velocidad de internet en vivo + speedtest (`networkQuality`), dispositivos USB-MIDI (CoreMIDI + botón **Piano**), puertos Serial (ESP32/Arduino), gráficas SVG en vivo de CPU/RAM, barra de espacio en disco y herramientas activas.
 * **`quick-folders.widget`** — panel en la esquina superior derecha con las 5 carpetas más usadas combinando `zoxide` y carpetas recientes de `~/Documents` y `~/Notes` (clic para abrir en Finder, botón `>_` al hover para abrir en Kitty).
-* **`youtube-orb.widget`** — esfera *Liquid Glass* de 150 px en la esquina superior izquierda sincronizada con Pywal16; reproduce audio de YouTube sin video ni anuncios (`yt-dlp` + `ffmpeg` + `mpv` vía daemon local `yt_daemon.py` en `127.0.0.1:8767`) y se deforma orgánicamente a 60 fps al ritmo del espectro FFT en tiempo real, con tarjeta hover para búsqueda (top 3 resultados) y controles.
+* **`youtube-orb.widget`** — visualizador *Liquid Glass* en la esquina superior izquierda conectado al daemon nativo en Rust **`sequoia-yt`** (`127.0.0.1:8767`): audio de YouTube sin video ni anuncios (`Opus 48 kHz Hi-Fi` / `Turbo`), radio en vivo, cola persistente, biblioteca `~/Music` y descargas M4A. Incluye **3 estilos visuales seleccionables** desde el encabezado o clic derecho (`Nation` estilo *Chill Nation* de 7 capas arcoíris, `Corona` espectral radial de 48 barras con *peak-hold* y ondas expansivas, y `Orbe` líquido monocromo), expansión dinámica con detector de *beats*, botón **`DJ`** para abrir `sequoia-dj` y puente UDP FFT (`127.0.0.1:8768`).
+* **`flashcards.widget`** — panel compacto en el lado derecho para repaso diario de flashcards FSRS sincronizadas con Kandly.
+* **`whatsapp.widget`** — burbujas flotantes minimalistas en la esquina inferior derecha para chats recientes y mensajes sin leer.
 * **`math-clock.widget`** — wallpaper minimalista centrado en negro y blanco (`z-index: 0`) con reloj analógico matemático en `STIXGeneral`, marca de agua de átomo de Bohr, 12 expresiones matemáticas reales (fracciones, integrales, sumatorias, productorias, determinantes y binomiales) y agujas finas en vivo.
+
+### Mezcladora DJ en Terminal (`sequoia-dj`)
+* **2 decks independientes (`A` / `B`)** escritos en Rust con audio nativo de baja latencia (`CoreAudio` vía `cpal`) y decodificación `ffmpeg` a PCM estéreo `48 kHz`.
+* Carga pistas locales de **`~/Music`**, búsquedas de **YouTube** o la **cola de `sequoia-yt`**, reutilizando descargas y caché local (`~/.cache/sequoia-widgets/yt-audio-cache`).
+* **DSP en tiempo real:** EQ de 3 bandas biquad (Low/Mid/High + *kills* `-42 dB`), filtro bipolar LP/HP, crossfader *equal-power* y *soft limiter*.
+* **Herramientas DJ:** detección automática de **BPM** (`70–175 BPM`) + *first beat*, **Sync** inteligente (incluye medio/doble tiempo), *waveforms* de 3 bandas con desplazamiento y *beat grid*, 4 **Hot Cues**, **Auto-Loop** (`1/2/4/8` beats), *beat jump*, *pitch bend* y *Tap Tempo*.
+* **Preescucha y MIDI:** salida para audífonos (`Off` / `Split L/R` / `Dual Device` configurable en caliente con `O`) y soporte **`CoreMIDI`** con **MIDI Learn** persistente (`M`).
+* **Interfaz híbrida mouse + teclado:** todos los botones, sliders, barra *overview* y crossfader son cliqueables/arrastrables, con rueda para scroll y paleta **TrueColor adaptativa** sincronizada con Pywal16 (`sequoia-monochrome-light` y tema oscuro).
+* **Sincronización en vivo:** envía el espectro FFT del *master* a 30 Hz por UDP (`127.0.0.1:8768`) para que `youtube-orb.widget` reaccione a tu mezcla en tiempo real.
 
 ### Modo Lectura Nativo (Blanco y Negro)
 * `~/Scripts/toggle_reading_mode.sh` activa o desactiva el filtro de escala de grises a nivel de sistema mediante `MediaAccessibility`, `UniversalAccess` y `CoreGraphics`.
@@ -78,15 +97,34 @@ Configuración modular de macOS orientada al uso intensivo del teclado y gestion
 * Prompt **Powerlevel10k** ajustado a fondo claro (`#edeef2`), resaltado de sintaxis y autosugerencias en tonos pizarra de alto contraste.
 * Integración directa con **`zoxide`**, **`fzf`** y helpers listos para IA en terminal (`agy`, `ask`, `gdiff`).
 
-<!--
 ## Galería
+
 <table align="center">
   <tr>
-    <td width="50%"><img src="assets/desktop-light.png" alt="Sequoia Monochrome Light"></td>
-    <td width="50%"><img src="assets/dock-hover.png" alt="Liquid Glass Dock"></td>
+    <td width="50%" align="center">
+      <img src="assets/desktop-system.jpg" alt="Escritorio, Math Clock y Dock Liquid Glass" width="100%">
+      <br>
+      <sub><b>Escritorio, Math Clock y Dock Liquid Glass</b> — Monitor de sistema con molécula de cafeína, CPU/RAM, carpetas rápidas y flashcards</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="assets/desktop-music.jpg" alt="YouTube Audio y visualizador reactivo" width="100%">
+      <br>
+      <sub><b>YouTube Audio & Visualizador reactivo</b> — Estilo <code>Nation</code> (con alternancia a <code>Corona</code> y <code>Orbe</code>), panel de música y botón <code>DJ</code></sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="assets/sequoia-dj.jpg" alt="Sequoia DJ en terminal" width="100%">
+      <br>
+      <sub><b>Sequoia DJ</b> — Mezcladora TUI en Rust con 2 decks, EQ 3 bandas, BPM Sync, biblioteca <code>~/Music</code> + YouTube y soporte mouse/MIDI</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="assets/sequoia-finder.jpg" alt="Sequoia Finder en terminal" width="100%">
+      <br>
+      <sub><b>Sequoia Finder</b> — Explorador TUI con vista de tarjetas, estado Git en vivo y sección de <i>Espacios</i> (Kandly, Drive, NotebookLM, Python)</sub>
+    </td>
   </tr>
 </table>
--->
 
 ---
 
@@ -122,7 +160,13 @@ brew install --cask nikitabobko/tap/aerospace kitty raycast skim uebersicht \
 stow -v -t ~ aerospace borders kitty wal fastfetch scripts zsh nvim lazygit ubersicht
 ```
 
-### 4. Aplicar tema inicial y arrancar servicios
+### 4. Compilar la suite nativa en Rust (opcional si no usas los binarios incluidos)
+
+```bash
+./rust/build.sh
+```
+
+### 5. Aplicar tema inicial y arrancar servicios
 
 ```bash
 # Agrega imágenes (.png, .jpg o .jpeg) en ~/Pictures/wallpapers/
@@ -131,7 +175,7 @@ brew services restart borders
 open -a AeroSpace
 ```
 
-### 5. Configuración única en macOS
+### 6. Configuración única en macOS
 
 1. **Accesibilidad:** en *Ajustes del Sistema → Privacidad y seguridad → Accesibilidad*, habilita **AeroSpace**.
 2. **Raycast:** abre Raycast una vez para completar la configuración inicial (opcionalmente asigna `Cmd + Space` desactivando el atajo de Spotlight).
@@ -206,13 +250,15 @@ open -a AeroSpace
 ```text
 .
 ├── aerospace/   # Configuración de AeroSpace y atajos de teclado
+├── assets/      # Capturas de pantalla y recursos del README
 ├── borders/     # Configuración de JankyBorders (bordersrc)
 ├── fastfetch/   # Diseño de fastfetch con logo kitty-direct
 ├── kitty/       # Configuración y tema activo de Kitty
 ├── lazygit/     # Tema y preferencias de LazyGit
-├── nvim/        # Plugins de LazyVim (pywal, obsidian, typst, kandly)
-├── scripts/     # Scripts de wallpaper, modo lectura, Pomodoro y widgets
-├── ubersicht/   # Widgets sequoia-dock y quick-folders (JSX)
+├── nvim/        # Plugins de LazyVim (pywal, obsidian, typst, kandly, colab)
+├── rust/        # Workspace Rust (sequoia-dj, sequoia-yt, finder, notebook, etc.)
+├── scripts/     # Scripts de wallpaper, modo lectura, Pomodoro, widgets y bin/
+├── ubersicht/   # Widgets sequoia-dock, youtube-orb, math-clock, quick-folders, flashcards y whatsapp
 ├── wal/         # Esquema Sequoia Monochrome Light y plantillas Pywal16
 └── zsh/         # Integración de tema, aliases y helpers de terminal
 ```
