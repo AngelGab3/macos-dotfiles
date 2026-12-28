@@ -1,0 +1,16 @@
+[package]
+name = "sequoia-dj"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+sequoia-core = { path = "../sequoia-core" }
+serde.workspace = true
+serde_json.workspace = true
+rustfft.workspace = true
+ureq.workspace = true
+unicode-width.workspace = true
+ratatui = "0.29"
+crossterm = "0.28"
+cpal = "0.15"
+midir = "0.10"

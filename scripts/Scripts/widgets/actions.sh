@@ -108,6 +108,14 @@ case "$CMD" in
     open-piano)
         "$HOME/Scripts/kitty_win.sh" /bin/zsh -ilc "cd '$HOME/Documents/piano-studio' && uv run piano-studio"
         ;;
+    open-dj)
+        DJ_WIN_ID=$(aerospace list-windows --all --format '%{window-id}|%{window-title}' 2>/dev/null | awk -F'|' '$2 ~ /Sequoia DJ/ {print $1; exit}')
+        if [ -n "${DJ_WIN_ID:-}" ] && pgrep -x sequoia-dj >/dev/null 2>&1; then
+            aerospace focus --window-id "$DJ_WIN_ID" >/dev/null 2>&1 || open -a kitty
+        else
+            "$HOME/Scripts/kitty_win.sh" --title "Sequoia DJ" /bin/zsh -ilc "'$HOME/Scripts/bin/sequoia-dj'"
+        fi
+        ;;
     open-repo)
         REPO_PATH="${1:-}"
         if [ -n "$REPO_PATH" ] && [ -d "$REPO_PATH" ]; then

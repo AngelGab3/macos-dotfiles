@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::{TcpListener, TcpStream, UdpSocket};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -2884,6 +2884,144 @@ fn handle_client(mut stream: TcpStream, daemon: Arc<YouTubeAudioDaemon>) {
     write_json(&mut stream, 404, "Not Found", &json!({"error": "Not found"}));
 }
 
+fn spawn_dj_udp_bridge(
+    daemon: Arc<YouTubeAudioDaemon>,
+    udp_port: u16,
+    stop_flag: Arc<AtomicBool>,
+) {
+    thread::spawn(move || {
+        let Ok(sock) = UdpSocket::bind((HOST, udp_port)) else {
+            return;
+        };
+        let _ = sock.set_read_timeout(Some(Duration::from_millis(200)));
+        let mut buf = [0u8; 4096];
+        let mut dj_active = false;
+        let mut last_pkt = Instant::now();
+        let mut last_title = String::new();
+
+        while !stop_flag.load(Ordering::Relaxed) {
+            match sock.recv_from(&mut buf) {
+                Ok((n, _)) => {
+                    let Ok(val) = serde_json::from_slice::<Value>(&buf[..n]) else {
+                        continue;
+                    };
+                    let msg_type = val.get("type").and_then(|v| v.as_str()).unwrap_or("");
+                    if msg_type == "stop" {
+                        if dj_active {
+                            dj_active = false;
+                            let mut st = daemon.state.lock().unwrap();
+                            if st.track.as_ref().map(|t| t.source.as_str()) == Some("dj") {
+                                st.status = "idle".to_string();
+                                st.track = None;
+                                st.is_live = false;
+                                st.zero_viz();
+                                let snap = st.snapshot_json();
+                                drop(st);
+                                daemon.hub.broadcast("state", &snap);
+                            }
+                        }
+                        continue;
+                    }
+                    if msg_type != "viz" {
+                        continue;
+                    }
+                    last_pkt = Instant::now();
+                    let title = val
+                        .get("title")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("Sequoia DJ Mix")
+                        .to_string();
+                    let bpm = val.get("bpm").and_then(|v| v.as_f64()).unwrap_or(120.0);
+                    let mut bands = [0.0_f64; NUM_BANDS];
+                    if let Some(arr) = val.get("b").and_then(|v| v.as_array()) {
+                        for (i, v) in arr.iter().take(NUM_BANDS).enumerate() {
+                            bands[i] = v.as_f64().unwrap_or(0.0);
+                        }
+                    }
+                    let bass = val.get("ba").and_then(|v| v.as_f64()).unwrap_or(0.0);
+                    let mid = val.get("mi").and_then(|v| v.as_f64()).unwrap_or(0.0);
+                    let treble = val.get("tr").and_then(|v| v.as_f64()).unwrap_or(0.0);
+                    let energy = val.get("e").and_then(|v| v.as_f64()).unwrap_or(0.0);
+
+                    let mut emit_state: Option<Value> = None;
+                    let mut emit_viz = false;
+                    {
+                        let mut st = daemon.state.lock().unwrap();
+                        let cur_is_dj =
+                            st.track.as_ref().map(|t| t.source.as_str()) == Some("dj");
+                        if st.status != "playing" || cur_is_dj {
+                            let need_state = !dj_active || !cur_is_dj || last_title != title;
+                            st.status = "playing".to_string();
+                            st.is_live = true;
+                            st.position = 0.0;
+                            st.duration = 0.0;
+                            st.bands = bands;
+                            st.bass = bass;
+                            st.mid = mid;
+                            st.treble = treble;
+                            st.energy = energy;
+                            st.track = Some(TrackItem {
+                                id: "sequoia-dj-live".to_string(),
+                                title: title.clone(),
+                                channel: format!("DJ MIX · {:.1} BPM", bpm),
+                                duration: 0.0,
+                                url: "dj://live".to_string(),
+                                thumbnail: None,
+                                source: "dj".to_string(),
+                                bitrate: None,
+                                codec: Some("PCM 48k".to_string()),
+                            });
+                            dj_active = true;
+                            last_title = title;
+                            if need_state {
+                                emit_state = Some(st.snapshot_json());
+                            }
+                            emit_viz = true;
+                        }
+                    }
+                    if let Some(snap) = emit_state {
+                        daemon.hub.broadcast("state", &snap);
+                    }
+                    if emit_viz {
+                        daemon.hub.broadcast(
+                            "viz",
+                            &json!({
+                                "b": bands,
+                                "ba": bass,
+                                "mi": mid,
+                                "tr": treble,
+                                "e": energy,
+                                "p": 0.0,
+                            }),
+                        );
+                    }
+                }
+                Err(ref e)
+                    if e.kind() == std::io::ErrorKind::WouldBlock
+                        || e.kind() == std::io::ErrorKind::TimedOut =>
+                {
+                    if dj_active && last_pkt.elapsed() > Duration::from_millis(800) {
+                        dj_active = false;
+                        let mut st = daemon.state.lock().unwrap();
+                        if st.track.as_ref().map(|t| t.source.as_str()) == Some("dj") {
+                            st.status = "idle".to_string();
+                            st.track = None;
+                            st.is_live = false;
+                            st.zero_viz();
+                            let snap = st.snapshot_json();
+                            drop(st);
+                            daemon.hub.broadcast("state", &snap);
+                        }
+                    }
+                }
+                Err(_) => {
+                    thread::sleep(Duration::from_millis(50));
+                }
+            }
+        }
+    });
+}
+
 fn main() {
     let _ = fs::create_dir_all(cache_dir());
     let my_pid = std::process::id().to_string();
@@ -2908,6 +3046,8 @@ fn main() {
     let stop_flag = Arc::new(AtomicBool::new(false));
     let _ = signal_hook::flag::register(signal_hook::consts::SIGTERM, Arc::clone(&stop_flag));
     let _ = signal_hook::flag::register(signal_hook::consts::SIGINT, Arc::clone(&stop_flag));
+
+    spawn_dj_udp_bridge(Arc::clone(&daemon), port.saturating_add(1), Arc::clone(&stop_flag));
 
     while !stop_flag.load(Ordering::Relaxed) {
         match listener.accept() {

@@ -8,6 +8,7 @@ members = [
     "crates/sequoia-pomo",
     "crates/sequoia-lock",
     "crates/sequoia-yt",
+    "crates/sequoia-dj",
     "crates/sequoia-ada",
     "crates/sequoia-live",
     "crates/sequoia-notebook",

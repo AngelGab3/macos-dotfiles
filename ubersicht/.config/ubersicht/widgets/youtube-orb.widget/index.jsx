@@ -8,11 +8,15 @@ const ACTION = '"$HOME/Scripts/widgets/actions.sh"';
 const STAGE = 210;
 const CX = 105;
 const CY = 105;
-const BASE_R = 75;
-const INNER_R = 66;
-const MIN_R = 62;
-const MAX_R = 99;
-const N_PTS = 12;
+const N_BANDS = 12;
+const N_BARS = 48;
+const CORE_R = 52;
+const PROG_R = 49.5;
+const PROG_CIRC = 2 * Math.PI * PROG_R;
+const BAR_INNER_R = 57.5;
+const BAR_MIN_LEN = 3.5;
+const BAR_MAX_LEN = 39;
+const HIT_R = 66;
 
 export const refreshFrequency = 15000;
 
@@ -47,8 +51,24 @@ function formatTime(sec) {
   return h > 0 ? `${h}:${pad(m)}:${pad(r)}` : `${m}:${pad(r)}`;
 }
 
+const VIZ_STORAGE_KEY = 'sequoia_yt_viz_mode';
+
+const VIZ_MODES = [
+  { id: 'nation', label: 'Nation', title: 'Chill Nation (ondas arcoíris)' },
+  { id: 'corona', label: 'Corona', title: 'Corona espectral radial' },
+  { id: 'orbe', label: 'Orbe', title: 'Orbe líquido monocromo' },
+];
+
+function getInitialVizMode() {
+  try {
+    const saved = window.localStorage.getItem(VIZ_STORAGE_KEY);
+    if (saved && VIZ_MODES.some((m) => m.id === saved)) return saved;
+  } catch (e) {}
+  return 'nation';
+}
+
 // Closed Catmull-Rom spline -> cubic Bezier SVG path
-function buildBlobPath(points) {
+function buildClosedSpline(points) {
   const n = points.length;
   if (n < 3) return '';
   let d = `M ${points[0].x.toFixed(2)} ${points[0].y.toFixed(2)}`;
@@ -66,20 +86,80 @@ function buildBlobPath(points) {
   return `${d} Z`;
 }
 
-function circlePoints(radius) {
-  const pts = [];
-  for (let i = 0; i < N_PTS; i++) {
-    const a = (i / N_PTS) * Math.PI * 2 - Math.PI / 2;
-    pts.push({
-      x: CX + Math.cos(a) * radius,
-      y: CY + Math.sin(a) * radius,
-    });
-  }
-  return pts;
-}
+// Precompute 48 bilaterally symmetric radial crown bars (top = bass, flanks = mids, bottom = treble)
+const CROWN_BARS = Array.from({ length: N_BARS }, (_, i) => {
+  const angle = (i / N_BARS) * Math.PI * 2 - Math.PI / 2;
+  const symIdx = i <= 24 ? i : N_BARS - i;
+  return {
+    angle,
+    cos: Math.cos(angle),
+    sin: Math.sin(angle),
+    bandPos: (symIdx / 24) * (N_BANDS - 1),
+    isMajor: i % 4 === 0,
+  };
+});
 
-const REST_OUTER_PATH = buildBlobPath(circlePoints(BASE_R));
-const REST_INNER_PATH = buildBlobPath(circlePoints(INNER_R));
+// Chill Nation layered rainbow spectrum (back-to-front: outer Green -> inner White)
+const N_NATION_PTS = 48;
+const NATION_LAYERS = [
+  { id: 'green', color: '#00ee5e', amp: 1.5, attack: 0.42, release: 0.085, maxR: 103.0 },
+  { id: 'blue', color: '#0068ff', amp: 1.4, attack: 0.48, release: 0.105, maxR: 100.5 },
+  { id: 'magenta', color: '#df1cff', amp: 1.31, attack: 0.54, release: 0.125, maxR: 98.0 },
+  { id: 'red', color: '#ff1f1f', amp: 1.22, attack: 0.6, release: 0.145, maxR: 95.5 },
+  { id: 'orange', color: '#ff7a00', amp: 1.14, attack: 0.66, release: 0.17, maxR: 93.0 },
+  { id: 'yellow', color: '#ffe600', amp: 1.07, attack: 0.72, release: 0.2, maxR: 90.5 },
+  { id: 'white', color: '#ffffff', amp: 1.0, attack: 0.82, release: 0.25, maxR: 88.0 },
+];
+
+const NATION_RING = Array.from({ length: N_NATION_PTS }, (_, i) => {
+  const angle = (i / N_NATION_PTS) * Math.PI * 2 - Math.PI / 2;
+  const symIdx = i <= 24 ? i : N_NATION_PTS - i;
+  const u = symIdx / 24;
+  const topDip = 0.42 + 0.58 * Math.min(1, u / 0.14);
+  const shoulder = 0.72 + 0.48 * Math.sin(Math.min(1, u * 1.18) * Math.PI);
+  const bottomTaper = 1 - 0.52 * Math.pow(u, 2.2);
+  return {
+    angle,
+    cos: Math.cos(angle),
+    sin: Math.sin(angle),
+    bandPos: u * (N_BANDS - 1),
+    envelope: topDip * shoulder * bottomTaper,
+    flankSin: Math.sin(u * Math.PI),
+  };
+});
+
+const REST_NATION_PATH = buildClosedSpline(
+  NATION_RING.map((pt) => ({
+    x: CX + pt.cos * (CORE_R - 1),
+    y: CY + pt.sin * (CORE_R - 1),
+  }))
+);
+
+// Monochrome liquid orb geometry
+const N_ORBE_PTS = 24;
+const ORBE_BASE_R = 72;
+const ORBE_INNER_R = 62;
+const ORBE_MIN_R = 56;
+const ORBE_MAX_R = 100;
+
+const ORBE_RING = Array.from({ length: N_ORBE_PTS }, (_, i) => {
+  const angle = (i / N_ORBE_PTS) * Math.PI * 2 - Math.PI / 2;
+  const symIdx = i <= 12 ? i : N_ORBE_PTS - i;
+  return {
+    angle,
+    cos: Math.cos(angle),
+    sin: Math.sin(angle),
+    bandPos: (symIdx / 12) * (N_BANDS - 1),
+  };
+});
+
+const REST_ORBE_OUTER = buildClosedSpline(
+  ORBE_RING.map((pt) => ({ x: CX + pt.cos * ORBE_BASE_R, y: CY + pt.sin * ORBE_BASE_R }))
+);
+
+const REST_ORBE_INNER = buildClosedSpline(
+  ORBE_RING.map((pt) => ({ x: CX + pt.cos * ORBE_INNER_R, y: CY + pt.sin * ORBE_INNER_R }))
+);
 
 const RADIO_PRESETS = [
   { id: 'curated', label: 'Top', mode: null },
@@ -121,14 +201,21 @@ export const className = css`
 
   .orb-glass {
     position: absolute;
-    top: 0;
-    left: 0;
-    width: ${STAGE}px;
-    height: ${STAGE}px;
+    top: ${CY - CORE_R}px;
+    left: ${CX - CORE_R}px;
+    width: ${CORE_R * 2}px;
+    height: ${CORE_R * 2}px;
+    border-radius: 50%;
     backdrop-filter: blur(36px) saturate(160%) brightness(1.04);
     -webkit-backdrop-filter: blur(36px) saturate(160%) brightness(1.04);
     pointer-events: none;
-    will-change: clip-path;
+    transform-origin: center center;
+    will-change: transform;
+    transition: opacity 180ms ease;
+  }
+
+  .orb-glass-hidden {
+    opacity: 0;
   }
 
   .orb-svg {
@@ -139,15 +226,15 @@ export const className = css`
     height: ${STAGE}px;
     overflow: visible;
     pointer-events: none;
-    filter: drop-shadow(0 14px 30px rgba(0, 0, 0, 0.45));
+    filter: drop-shadow(0 10px 24px rgba(0, 0, 0, 0.5));
   }
 
   .orb-hit {
     position: absolute;
-    top: ${CY - BASE_R}px;
-    left: ${CX - BASE_R}px;
-    width: ${BASE_R * 2}px;
-    height: ${BASE_R * 2}px;
+    top: ${CY - HIT_R}px;
+    left: ${CX - HIT_R}px;
+    width: ${HIT_R * 2}px;
+    height: ${HIT_R * 2}px;
     border-radius: 50%;
     pointer-events: auto;
     cursor: pointer;
@@ -196,8 +283,8 @@ export const className = css`
   .orb-mini-label {
     position: absolute;
     bottom: 24px;
-    left: 16px;
-    right: 16px;
+    left: 22px;
+    right: 22px;
     text-align: center;
     font-size: 9.5px;
     font-weight: 500;
@@ -313,6 +400,51 @@ export const className = css`
     display: flex;
     align-items: center;
     gap: 3px;
+  }
+
+  .viz-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    background: rgba(255, 255, 255, 0.06);
+    color: rgba(244, 245, 248, 0.78);
+    font-family: "JetBrainsMono Nerd Font", ui-monospace, Menlo, monospace;
+    font-size: 9px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    padding: 2px 6.5px;
+    border-radius: 999px;
+    cursor: pointer;
+    line-height: 1.25;
+    white-space: nowrap;
+    transition: background 130ms ease, border-color 130ms ease, color 130ms ease;
+  }
+
+  .viz-pill:hover {
+    background: rgba(255, 255, 255, 0.12);
+    border-color: rgba(255, 255, 255, 0.24);
+    color: #f4f5f8;
+  }
+
+  .viz-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 999px;
+    flex-shrink: 0;
+  }
+
+  .viz-dot-nation {
+    background: conic-gradient(#ff1f1f, #ffe600, #00ee5e, #0068ff, #df1cff, #ff1f1f);
+  }
+
+  .viz-dot-corona {
+    background: #f4f5f8;
+  }
+
+  .viz-dot-orbe {
+    background: transparent;
+    border: 1.2px solid rgba(244, 245, 248, 0.85);
   }
 
   .quality-pill {
@@ -1276,11 +1408,48 @@ const YouTubeOrbWidget = ({ output }) => {
   const [tab, setTab] = useState('results');
   const [radioPreset, setRadioPreset] = useState('curated');
   const [prevVol, setPrevVol] = useState(80);
+  const [vizMode, setVizMode] = useState(getInitialVizMode);
+  const [isDuplicate, setIsDuplicate] = useState(false);
+  const rootRef = useRef(null);
+  const vizModeRef = useRef(vizMode);
+  vizModeRef.current = vizMode;
+
+  useEffect(() => {
+    const el = rootRef.current;
+    const wrapper = el && el.closest ? el.closest('[id]') : null;
+    if (
+      wrapper &&
+      wrapper.id !== 'youtube-orb-widget-index-jsx' &&
+      document.getElementById('youtube-orb-widget-index-jsx')
+    ) {
+      setIsDuplicate(true);
+    }
+  }, []);
+
+  const cycleVizMode = useCallback(() => {
+    setVizMode((cur) => {
+      const idx = VIZ_MODES.findIndex((m) => m.id === cur);
+      const next = VIZ_MODES[(idx + 1) % VIZ_MODES.length].id;
+      try {
+        window.localStorage.setItem(VIZ_STORAGE_KEY, next);
+      } catch (e) {}
+      vizModeRef.current = next;
+      return next;
+    });
+  }, []);
 
   const glassRef = useRef(null);
-  const outerPathRef = useRef(null);
-  const innerPathRef = useRef(null);
-  const highlightRef = useRef(null);
+  const haloRef = useRef(null);
+  const shockRefs = useRef([null, null]);
+  const coreGroupRef = useRef(null);
+  const coreRimRef = useRef(null);
+  const coreProgArcRef = useRef(null);
+  const barRefs = useRef(new Array(N_BARS).fill(null));
+  const peakRefs = useRef(new Array(N_BARS).fill(null));
+  const nationPathRefs = useRef(new Array(NATION_LAYERS.length).fill(null));
+  const nationGlowRef = useRef(null);
+  const orbeOuterRef = useRef(null);
+  const orbeInnerRef = useRef(null);
   const progFillRef = useRef(null);
   const posTextRef = useRef(null);
   const searchBtnRef = useRef(null);
@@ -1289,14 +1458,25 @@ const YouTubeOrbWidget = ({ output }) => {
   const statusRef = useRef('idle');
   const searchingRef = useRef(false);
   const durationRef = useRef(0);
+  const lastPosRef = useRef(0);
   const isLiveRef = useRef(false);
   const initSeqSeenRef = useRef(false);
   const lastSeqRef = useRef(0);
   const lastRadioSeqRef = useRef(0);
 
   const vizRef = useRef({
-    target: new Array(N_PTS).fill(0),
-    smooth: new Array(N_PTS).fill(0),
+    target: new Float32Array(N_BANDS),
+    bandAvg: new Float32Array(N_BANDS),
+    expanded: new Float32Array(N_BANDS),
+    barSmooth: new Float32Array(N_BARS),
+    peakVal: new Float32Array(N_BARS),
+    peakHold: new Uint8Array(N_BARS),
+    peakVel: new Float32Array(N_BARS),
+    nationSmooth: NATION_LAYERS.map(() => new Float32Array(N_NATION_PTS)),
+    nationPts: Array.from({ length: N_NATION_PTS }, () => ({ x: 0, y: 0 })),
+    orbeSmooth: new Float32Array(N_ORBE_PTS),
+    orbeOuterPts: Array.from({ length: N_ORBE_PTS }, () => ({ x: 0, y: 0 })),
+    orbeInnerPts: Array.from({ length: N_ORBE_PTS }, () => ({ x: 0, y: 0 })),
     tBass: 0,
     tMid: 0,
     tTreble: 0,
@@ -1305,17 +1485,65 @@ const YouTubeOrbWidget = ({ output }) => {
     sMid: 0,
     sTreble: 0,
     sEnergy: 0,
+    bassAvg: 0,
+    beatPunch: 0,
+    beatCooldown: 0,
+    shocks: [
+      { active: false, t: 0, strength: 0 },
+      { active: false, t: 0, strength: 0 },
+    ],
     phase: 0,
   });
 
-  const applyRestPaths = useCallback(() => {
-    if (glassRef.current) {
-      glassRef.current.style.clipPath = `path('${REST_OUTER_PATH}')`;
-      glassRef.current.style.webkitClipPath = `path('${REST_OUTER_PATH}')`;
+  const updateCoreProgress = useCallback((pos, dur, isLive) => {
+    const arc = coreProgArcRef.current;
+    if (!arc) return;
+    if (!isLive && dur > 0) {
+      const frac = Math.max(0, Math.min(1, pos / dur));
+      arc.setAttribute('stroke-dashoffset', (PROG_CIRC * (1 - frac)).toFixed(2));
+      arc.setAttribute('opacity', '0.72');
+    } else {
+      arc.setAttribute('opacity', '0');
     }
-    if (outerPathRef.current) outerPathRef.current.setAttribute('d', REST_OUTER_PATH);
-    if (innerPathRef.current) innerPathRef.current.setAttribute('d', REST_INNER_PATH);
-    if (highlightRef.current) highlightRef.current.setAttribute('transform', 'scale(1)');
+  }, []);
+
+  const applyRestViz = useCallback(() => {
+    if (glassRef.current) glassRef.current.style.transform = 'scale(1)';
+    if (coreGroupRef.current) coreGroupRef.current.setAttribute('transform', 'scale(1)');
+    if (haloRef.current) haloRef.current.setAttribute('opacity', '0');
+    if (coreRimRef.current) coreRimRef.current.setAttribute('stroke-opacity', '0.78');
+    for (let k = 0; k < 2; k++) {
+      const sh = shockRefs.current[k];
+      if (sh) sh.setAttribute('opacity', '0');
+    }
+    for (let i = 0; i < N_BARS; i++) {
+      const b = CROWN_BARS[i];
+      const line = barRefs.current[i];
+      if (line) {
+        const r2 = BAR_INNER_R + BAR_MIN_LEN;
+        line.setAttribute('x1', (CX + b.cos * BAR_INNER_R).toFixed(2));
+        line.setAttribute('y1', (CY + b.sin * BAR_INNER_R).toFixed(2));
+        line.setAttribute('x2', (CX + b.cos * r2).toFixed(2));
+        line.setAttribute('y2', (CY + b.sin * r2).toFixed(2));
+        line.setAttribute('stroke-width', b.isMajor ? '1.85' : '1.55');
+        line.setAttribute('stroke-opacity', b.isMajor ? '0.34' : '0.18');
+      }
+      const pk = peakRefs.current[i];
+      if (pk) pk.setAttribute('opacity', '0');
+    }
+    for (let l = 0; l < NATION_LAYERS.length; l++) {
+      const p = nationPathRefs.current[l];
+      if (p) {
+        p.setAttribute('d', REST_NATION_PATH);
+        p.setAttribute('opacity', '0');
+      }
+    }
+    if (nationGlowRef.current) {
+      nationGlowRef.current.setAttribute('d', REST_NATION_PATH);
+      nationGlowRef.current.setAttribute('opacity', '0');
+    }
+    if (orbeOuterRef.current) orbeOuterRef.current.setAttribute('d', REST_ORBE_OUTER);
+    if (orbeInnerRef.current) orbeInnerRef.current.setAttribute('d', REST_ORBE_INNER);
   }, []);
 
   const ensureLoopRef = useRef(null);
@@ -1323,19 +1551,47 @@ const YouTubeOrbWidget = ({ output }) => {
   const stepFrame = useCallback(() => {
     const v = vizRef.current;
     const st = statusRef.current;
+    const mode = vizModeRef.current;
     const isPlaying = st === 'playing';
     const isBusy = st === 'loading' || searchingRef.current;
 
-    v.phase += isPlaying ? 0.045 : 0.025;
+    v.phase += isPlaying ? 0.048 : 0.028;
 
-    let maxSmooth = 0;
-    for (let i = 0; i < N_PTS; i++) {
-      const tgt = isPlaying ? (v.target[i] || 0) : 0;
-      const cur = v.smooth[i];
-      const alpha = tgt > cur ? 0.36 : 0.13;
-      const next = cur + (tgt - cur) * alpha;
-      v.smooth[i] = next < 0.0005 ? 0 : next;
-      if (v.smooth[i] > maxSmooth) maxSmooth = v.smooth[i];
+    // 1. Shared dynamic range expansion + spectral flux + beat detection
+    const expanded = v.expanded;
+    if (isPlaying) {
+      for (let j = 0; j < N_BANDS; j++) {
+        const raw = Math.max(0, Math.min(1, v.target[j] || 0));
+        const lin = Math.pow(raw, 1.28);
+        v.bandAvg[j] += (lin - v.bandAvg[j]) * 0.035;
+        const absVal = Math.pow(Math.max(0, (lin - 0.06) / 0.94), 1.6);
+        const flux = Math.max(0, lin - v.bandAvg[j]) * 2.5;
+        expanded[j] = Math.min(1, absVal * 0.72 + flux * 0.65);
+      }
+
+      const linBass = Math.pow(Math.max(0, Math.min(1, v.tBass)), 1.28);
+      v.bassAvg += (linBass - v.bassAvg) * 0.06;
+      const bassFlux = Math.max(0, linBass - v.bassAvg * 1.06);
+
+      if (v.beatCooldown > 0) {
+        v.beatCooldown -= 1;
+      } else if (bassFlux > 0.095 && linBass > 0.24) {
+        const strength = Math.min(1, 0.5 + bassFlux * 2.0);
+        v.beatPunch = Math.min(1, Math.max(v.beatPunch, 0.48 + bassFlux * 2.4));
+        v.beatCooldown = 10;
+        let slot = v.shocks.find((s) => !s.active);
+        if (!slot) slot = v.shocks[0].t >= v.shocks[1].t ? v.shocks[0] : v.shocks[1];
+        slot.active = true;
+        slot.t = 0;
+        slot.strength = strength;
+      }
+    } else {
+      for (let j = 0; j < N_BANDS; j++) {
+        expanded[j] = 0;
+        v.bandAvg[j] *= 0.92;
+      }
+      v.bassAvg *= 0.92;
+      if (v.beatCooldown > 0) v.beatCooldown -= 1;
     }
 
     const tb = isPlaying ? v.tBass : 0;
@@ -1343,76 +1599,280 @@ const YouTubeOrbWidget = ({ output }) => {
     const tt = isPlaying ? v.tTreble : 0;
     const te = isPlaying ? v.tEnergy : 0;
 
-    v.sBass += (tb - v.sBass) * (tb > v.sBass ? 0.36 : 0.13);
-    v.sMid += (tm - v.sMid) * (tm > v.sMid ? 0.34 : 0.13);
-    v.sTreble += (tt - v.sTreble) * (tt > v.sTreble ? 0.36 : 0.13);
-    v.sEnergy += (te - v.sEnergy) * (te > v.sEnergy ? 0.34 : 0.12);
+    v.sBass += (tb - v.sBass) * (tb > v.sBass ? 0.62 : 0.15);
+    v.sMid += (tm - v.sMid) * (tm > v.sMid ? 0.55 : 0.15);
+    v.sTreble += (tt - v.sTreble) * (tt > v.sTreble ? 0.65 : 0.18);
+    v.sEnergy += (te - v.sEnergy) * (te > v.sEnergy ? 0.55 : 0.14);
+    v.beatPunch = v.beatPunch < 0.004 ? 0 : v.beatPunch * 0.85;
 
-    if (!isPlaying && !isBusy && maxSmooth < 0.002 && v.sEnergy < 0.002 && v.sBass < 0.002) {
-      applyRestPaths();
-      rafRef.current = null;
-      return;
+    const coreScale =
+      isBusy && !isPlaying
+        ? 1 + Math.sin(v.phase * 1.6) * 0.02
+        : mode === 'nation'
+        ? 1 + v.sBass * 0.07 + v.beatPunch * 0.095
+        : mode === 'orbe'
+        ? 1 + v.sBass * 0.06 + v.beatPunch * 0.07
+        : 1 + v.sBass * 0.055 + v.beatPunch * 0.065;
+
+    // 2. Shared core disc transform + rim brightness
+    if (glassRef.current) {
+      glassRef.current.style.transform = `scale(${coreScale.toFixed(4)})`;
+    }
+    if (coreGroupRef.current) {
+      coreGroupRef.current.setAttribute(
+        'transform',
+        `translate(${CX} ${CY}) scale(${coreScale.toFixed(4)}) translate(${-CX} ${-CY})`
+      );
+    }
+    if (coreRimRef.current) {
+      const rimOp = Math.min(1, 0.76 + v.beatPunch * 0.24 + v.sEnergy * 0.14);
+      coreRimRef.current.setAttribute('stroke-opacity', rimOp.toFixed(3));
     }
 
-    const outerPts = [];
-    const innerPts = [];
-    const ph = v.phase;
+    // 3. Active mode renderer
+    if (mode === 'nation') {
+      let maxNation = 0;
+      const baseR = CORE_R * coreScale - 1.5;
+      const activeAmt = Math.min(1, v.sEnergy * 1.7 + v.beatPunch * 0.9);
+      const lastLayerIdx = NATION_LAYERS.length - 1;
 
-    for (let i = 0; i < N_PTS; i++) {
-      const angle = (i / N_PTS) * Math.PI * 2 - Math.PI / 2;
-      const bandVal = v.smooth[i];
-      const neighbor = (v.smooth[(i - 1 + N_PTS) % N_PTS] + v.smooth[(i + 1) % N_PTS]) * 0.5;
-      const organic = bandVal * 0.72 + neighbor * 0.28;
+      for (let L = 0; L <= lastLayerIdx; L++) {
+        const cfg = NATION_LAYERS[L];
+        const arr = v.nationSmooth[L];
+        const outerFrac = (lastLayerIdx - L) / lastLayerIdx;
+        const pts = v.nationPts;
 
-      let rOuter;
-      let rInner;
-      if (isPlaying || maxSmooth >= 0.002) {
-        const bassPulse = v.sBass * 9.5;
-        const lobe = organic * 14.5;
-        const drift =
-          (Math.sin(angle * 3 + ph * 1.1) * (1.4 + v.sMid * 4.2) +
-            Math.cos(angle * 5 - ph * 1.6) * (0.7 + v.sTreble * 3.0)) *
-          Math.min(1, 0.25 + v.sEnergy * 1.1);
-        rOuter = Math.max(MIN_R, Math.min(MAX_R, BASE_R + bassPulse + lobe + drift - 3.5));
+        for (let i = 0; i < N_NATION_PTS; i++) {
+          const pt = NATION_RING[i];
+          let tgt = 0;
+          if (isPlaying) {
+            const lo = Math.floor(pt.bandPos);
+            const hi = Math.min(N_BANDS - 1, lo + 1);
+            const frac = pt.bandPos - lo;
+            const mu = (1 - Math.cos(frac * Math.PI)) * 0.5;
+            const interp = expanded[lo] * (1 - mu) + expanded[hi] * mu;
+            const wave = Math.sin(i * 1.6 + v.phase * 2.1 - L * 0.35) * 0.04 * v.sTreble;
+            const lift = v.beatPunch * 0.16 + wave;
+            tgt = Math.max(0, Math.min(1, interp + lift));
+          } else if (isBusy) {
+            tgt = Math.pow(0.5 + 0.5 * Math.cos(pt.angle - v.phase * 2.0 + L * 0.18), 4) * 0.38;
+          }
 
-        const innerBand = v.smooth[(i + 4) % N_PTS];
-        const innerDrift =
-          Math.sin(angle * 4 - ph * 1.45) * (1.0 + v.sMid * 3.4) +
-          Math.cos(angle * 6 + ph * 2.0) * (0.6 + v.sTreble * 2.8);
-        rInner = Math.max(
-          MIN_R - 10,
-          Math.min(MAX_R - 8, INNER_R + v.sBass * 5.2 + innerBand * 11.0 + innerDrift - 2.0)
-        );
-      } else {
-        const breathe = Math.sin(ph * 1.6) * 2.8;
-        const wobble = Math.sin(angle * 3 + ph) * 1.1;
-        rOuter = BASE_R + breathe + wobble;
-        rInner = INNER_R + breathe * 0.7 - wobble;
+          const cur = arr[i];
+          const alpha = tgt > cur ? cfg.attack : cfg.release;
+          const next = cur + (tgt - cur) * alpha;
+          const val = next < 0.001 ? 0 : next;
+          arr[i] = val;
+          if (val > maxNation) maxNation = val;
+
+          const sideBoost = 1 + outerFrac * 0.42 * pt.flankSin;
+          const minRibbon =
+            outerFrac * 5.2 * (isBusy && !isPlaying ? 0.45 : activeAmt) * (0.45 + 0.55 * pt.flankSin);
+          const disp = val * 35 * cfg.amp * pt.envelope * sideBoost + minRibbon;
+          const r = Math.min(cfg.maxR, baseR + disp);
+          pts[i].x = CX + pt.cos * r;
+          pts[i].y = CY + pt.sin * r;
+        }
+
+        const d = buildClosedSpline(pts);
+        const vis = maxNation > 0.004 || isBusy ? '1' : '0';
+        const el = nationPathRefs.current[L];
+        if (el) {
+          el.setAttribute('d', d);
+          el.setAttribute('opacity', vis);
+        }
+        if (L === lastLayerIdx && nationGlowRef.current) {
+          nationGlowRef.current.setAttribute('d', d);
+          nationGlowRef.current.setAttribute('opacity', vis);
+          nationGlowRef.current.setAttribute(
+            'stroke-opacity',
+            Math.min(0.45, 0.15 + v.sEnergy * 0.25 + v.beatPunch * 0.2).toFixed(3)
+          );
+        }
       }
 
-      outerPts.push({ x: CX + Math.cos(angle) * rOuter, y: CY + Math.sin(angle) * rOuter });
-      innerPts.push({ x: CX + Math.cos(angle) * rInner, y: CY + Math.sin(angle) * rInner });
-    }
+      if (!isPlaying && !isBusy && maxNation < 0.003 && v.beatPunch < 0.004 && v.sEnergy < 0.003) {
+        applyRestViz();
+        rafRef.current = null;
+        return;
+      }
+    } else if (mode === 'orbe') {
+      let maxOrbe = 0;
+      const arr = v.orbeSmooth;
+      for (let i = 0; i < N_ORBE_PTS; i++) {
+        const pt = ORBE_RING[i];
+        let tgt = 0;
+        if (isPlaying) {
+          const lo = Math.floor(pt.bandPos);
+          const hi = Math.min(N_BANDS - 1, lo + 1);
+          const frac = pt.bandPos - lo;
+          const mu = (1 - Math.cos(frac * Math.PI)) * 0.5;
+          tgt = expanded[lo] * (1 - mu) + expanded[hi] * mu;
+        } else if (isBusy) {
+          tgt = Math.pow(0.5 + 0.5 * Math.cos(pt.angle - v.phase * 1.8), 3) * 0.25;
+        }
+        const cur = arr[i];
+        const alpha = tgt > cur ? 0.6 : 0.14;
+        const next = cur + (tgt - cur) * alpha;
+        const val = next < 0.001 ? 0 : next;
+        arr[i] = val;
+        if (val > maxOrbe) maxOrbe = val;
+      }
 
-    const outerD = buildBlobPath(outerPts);
-    const innerD = buildBlobPath(innerPts);
+      const outerPts = v.orbeOuterPts;
+      const innerPts = v.orbeInnerPts;
+      for (let i = 0; i < N_ORBE_PTS; i++) {
+        const pt = ORBE_RING[i];
+        const val = arr[i];
+        const valInner = arr[(i + 6) % N_ORBE_PTS];
+        const drift =
+          (Math.sin(pt.angle * 3 + v.phase * 1.1) * (1.2 + v.sMid * 4.5) +
+            Math.cos(pt.angle * 5 - v.phase * 1.6) * (0.6 + v.sTreble * 3.0)) *
+          Math.min(1, 0.2 + v.sEnergy * 1.2);
+        const rOuter = Math.max(
+          ORBE_MIN_R,
+          Math.min(ORBE_MAX_R, ORBE_BASE_R + v.sBass * 9 + v.beatPunch * 9 + val * 22 + drift)
+        );
+        const rInner = Math.max(
+          ORBE_MIN_R - 8,
+          Math.min(ORBE_MAX_R - 10, ORBE_INNER_R + v.sBass * 5 + valInner * 14 - drift * 0.55)
+        );
+        outerPts[i].x = CX + pt.cos * rOuter;
+        outerPts[i].y = CY + pt.sin * rOuter;
+        innerPts[i].x = CX + pt.cos * rInner;
+        innerPts[i].y = CY + pt.sin * rInner;
+      }
 
-    if (glassRef.current) {
-      glassRef.current.style.clipPath = `path('${outerD}')`;
-      glassRef.current.style.webkitClipPath = `path('${outerD}')`;
-    }
-    if (outerPathRef.current) outerPathRef.current.setAttribute('d', outerD);
-    if (innerPathRef.current) innerPathRef.current.setAttribute('d', innerD);
-    if (highlightRef.current) {
-      const hs = 1 + v.sBass * 0.09 + (isBusy && !isPlaying ? Math.sin(ph * 1.6) * 0.025 : 0);
-      highlightRef.current.setAttribute(
-        'transform',
-        `translate(${CX} ${CY}) scale(${hs.toFixed(4)}) translate(${-CX} ${-CY})`
-      );
+      if (orbeOuterRef.current) orbeOuterRef.current.setAttribute('d', buildClosedSpline(outerPts));
+      if (orbeInnerRef.current) orbeInnerRef.current.setAttribute('d', buildClosedSpline(innerPts));
+      if (haloRef.current) {
+        const haloR = CORE_R + 22 + v.sBass * 24 + v.beatPunch * 18;
+        const haloOp = Math.min(0.42, v.sEnergy * 0.22 + v.beatPunch * 0.26);
+        haloRef.current.setAttribute('r', haloR.toFixed(2));
+        haloRef.current.setAttribute('opacity', haloOp.toFixed(3));
+      }
+
+      if (!isPlaying && !isBusy && maxOrbe < 0.003 && v.beatPunch < 0.004 && v.sEnergy < 0.003) {
+        applyRestViz();
+        rafRef.current = null;
+        return;
+      }
+    } else {
+      // 'corona': 48-bar radial spectral crown + peak-hold + shockwaves
+      const innerBase = BAR_INNER_R + (coreScale - 1) * CORE_R;
+      let maxBar = 0;
+      let maxPeak = 0;
+      for (let i = 0; i < N_BARS; i++) {
+        const bar = CROWN_BARS[i];
+        let tgt = 0;
+        if (isPlaying) {
+          const lo = Math.floor(bar.bandPos);
+          const hi = Math.min(N_BANDS - 1, lo + 1);
+          const frac = bar.bandPos - lo;
+          const mu = (1 - Math.cos(frac * Math.PI)) * 0.5;
+          const interp = expanded[lo] * (1 - mu) + expanded[hi] * mu;
+          const lift = v.beatPunch * 0.14 + Math.sin(i * 1.9 + v.phase * 2.4) * 0.045 * v.sTreble;
+          tgt = Math.max(0, Math.min(1, interp + lift));
+        } else if (isBusy) {
+          tgt = Math.pow(0.5 + 0.5 * Math.cos(bar.angle - v.phase * 2.2), 6) * 0.48;
+        }
+
+        const cur = v.barSmooth[i];
+        const alpha = tgt > cur ? 0.72 : 0.15;
+        const next = cur + (tgt - cur) * alpha;
+        const val = next < 0.001 ? 0 : next;
+        v.barSmooth[i] = val;
+        if (val > maxBar) maxBar = val;
+
+        if (val >= v.peakVal[i]) {
+          v.peakVal[i] = val;
+          v.peakHold[i] = 7;
+          v.peakVel[i] = 0;
+        } else if (v.peakHold[i] > 0) {
+          v.peakHold[i] -= 1;
+        } else {
+          v.peakVel[i] += 0.0024;
+          v.peakVal[i] = Math.max(val, v.peakVal[i] - v.peakVel[i]);
+        }
+        const pk = v.peakVal[i] < 0.001 ? 0 : v.peakVal[i];
+        v.peakVal[i] = pk;
+        if (pk > maxPeak) maxPeak = pk;
+
+        const line = barRefs.current[i];
+        if (line) {
+          const len = BAR_MIN_LEN + val * BAR_MAX_LEN;
+          const r2 = innerBase + len;
+          line.setAttribute('x1', (CX + bar.cos * innerBase).toFixed(2));
+          line.setAttribute('y1', (CY + bar.sin * innerBase).toFixed(2));
+          line.setAttribute('x2', (CX + bar.cos * r2).toFixed(2));
+          line.setAttribute('y2', (CY + bar.sin * r2).toFixed(2));
+          line.setAttribute('stroke-width', ((bar.isMajor ? 1.85 : 1.55) + val * 1.05).toFixed(2));
+          line.setAttribute('stroke-opacity', ((bar.isMajor ? 0.34 : 0.18) + val * 0.78).toFixed(3));
+        }
+
+        const dot = peakRefs.current[i];
+        if (dot) {
+          if (pk > 0.05) {
+            const rPeak = innerBase + BAR_MIN_LEN + pk * BAR_MAX_LEN + 3.2;
+            dot.setAttribute('cx', (CX + bar.cos * rPeak).toFixed(2));
+            dot.setAttribute('cy', (CY + bar.sin * rPeak).toFixed(2));
+            dot.setAttribute('opacity', Math.min(0.92, (pk - 0.05) * 1.35).toFixed(3));
+          } else {
+            dot.setAttribute('opacity', '0');
+          }
+        }
+      }
+
+      if (haloRef.current) {
+        const haloR = CORE_R + 18 + v.sBass * 22 + v.beatPunch * 18;
+        const haloOp = Math.min(0.45, v.sEnergy * 0.22 + v.beatPunch * 0.28);
+        haloRef.current.setAttribute('r', haloR.toFixed(2));
+        haloRef.current.setAttribute('opacity', haloOp.toFixed(3));
+      }
+
+      let anyShockActive = false;
+      for (let k = 0; k < 2; k++) {
+        const s = v.shocks[k];
+        const el = shockRefs.current[k];
+        if (!s.active) {
+          if (el) el.setAttribute('opacity', '0');
+          continue;
+        }
+        s.t += 0.036;
+        if (s.t >= 1) {
+          s.active = false;
+          if (el) el.setAttribute('opacity', '0');
+          continue;
+        }
+        anyShockActive = true;
+        if (el) {
+          const ease = 1 - Math.pow(1 - s.t, 3);
+          const r = CORE_R + 4 + ease * 48;
+          const op = (1 - s.t) * (1 - s.t) * 0.62 * s.strength;
+          const sw = Math.max(0.4, 1.6 - s.t * 1.1);
+          el.setAttribute('r', r.toFixed(2));
+          el.setAttribute('opacity', op.toFixed(3));
+          el.setAttribute('stroke-width', sw.toFixed(2));
+        }
+      }
+
+      if (
+        !isPlaying &&
+        !isBusy &&
+        maxBar < 0.003 &&
+        maxPeak < 0.003 &&
+        v.beatPunch < 0.004 &&
+        v.sEnergy < 0.003 &&
+        !anyShockActive
+      ) {
+        applyRestViz();
+        rafRef.current = null;
+        return;
+      }
     }
 
     rafRef.current = window.requestAnimationFrame(stepFrame);
-  }, [applyRestPaths]);
+  }, [applyRestViz]);
 
   const ensureLoop = useCallback(() => {
     if (rafRef.current === null) {
@@ -1422,23 +1882,35 @@ const YouTubeOrbWidget = ({ output }) => {
 
   ensureLoopRef.current = ensureLoop;
 
+  useEffect(() => {
+    if (isDuplicate) return;
+    applyRestViz();
+    updateCoreProgress(lastPosRef.current, durationRef.current, isLiveRef.current);
+    if (statusRef.current === 'playing' || statusRef.current === 'loading' || searchingRef.current) {
+      if (ensureLoopRef.current) ensureLoopRef.current();
+    }
+  }, [isDuplicate, vizMode, applyRestViz, updateCoreProgress]);
+
   const applyFullState = useCallback((next) => {
     if (!next || typeof next !== 'object') return;
     statusRef.current = next.status || 'idle';
     searchingRef.current = Boolean(next.searching || next.radio_searching);
     durationRef.current = Number(next.duration) || 0;
     isLiveRef.current = Boolean(next.is_live);
+    lastPosRef.current = Number(next.position) || 0;
 
     const v = vizRef.current;
-    if (Array.isArray(next.bands) && next.bands.length === N_PTS) {
-      for (let i = 0; i < N_PTS; i++) v.target[i] = Number(next.bands[i]) || 0;
+    if (Array.isArray(next.bands) && next.bands.length === N_BANDS) {
+      for (let i = 0; i < N_BANDS; i++) v.target[i] = Number(next.bands[i]) || 0;
     } else if (next.status !== 'playing') {
-      for (let i = 0; i < N_PTS; i++) v.target[i] = 0;
+      for (let i = 0; i < N_BANDS; i++) v.target[i] = 0;
     }
     v.tBass = Number(next.bass) || 0;
     v.tMid = Number(next.mid) || 0;
     v.tTreble = Number(next.treble) || 0;
     v.tEnergy = Number(next.energy) || 0;
+
+    updateCoreProgress(lastPosRef.current, durationRef.current, isLiveRef.current);
 
     const seq = Number(next.search_seq) || 0;
     const rseq = Number(next.radio_seq) || 0;
@@ -1475,16 +1947,17 @@ const YouTubeOrbWidget = ({ output }) => {
     ) {
       if (ensureLoopRef.current) ensureLoopRef.current();
     }
-  }, []);
+  }, [updateCoreProgress]);
 
   useEffect(() => {
+    if (isDuplicate) return;
     let alive = true;
     let es = null;
     let retryTimer = null;
     let retryDelay = 1000;
     let ensuredOnce = false;
 
-    applyRestPaths();
+    applyRestViz();
 
     const connect = () => {
       if (!alive) return;
@@ -1508,8 +1981,8 @@ const YouTubeOrbWidget = ({ output }) => {
         try {
           const d = JSON.parse(ev.data);
           const v = vizRef.current;
-          if (Array.isArray(d.b) && d.b.length === N_PTS) {
-            for (let i = 0; i < N_PTS; i++) v.target[i] = Number(d.b[i]) || 0;
+          if (Array.isArray(d.b) && d.b.length === N_BANDS) {
+            for (let i = 0; i < N_BANDS; i++) v.target[i] = Number(d.b[i]) || 0;
           }
           v.tBass = Number(d.ba) || 0;
           v.tMid = Number(d.mi) || 0;
@@ -1517,11 +1990,13 @@ const YouTubeOrbWidget = ({ output }) => {
           v.tEnergy = Number(d.e) || 0;
 
           if (typeof d.p === 'number') {
+            lastPosRef.current = d.p;
             if (posTextRef.current) posTextRef.current.textContent = formatTime(d.p);
             if (progFillRef.current && durationRef.current > 0 && !isLiveRef.current) {
               const pct = Math.max(0, Math.min(100, (d.p / durationRef.current) * 100));
               progFillRef.current.style.width = `${pct.toFixed(2)}%`;
             }
+            updateCoreProgress(d.p, durationRef.current, isLiveRef.current);
           }
 
           if (ensureLoopRef.current) ensureLoopRef.current();
@@ -1561,7 +2036,7 @@ const YouTubeOrbWidget = ({ output }) => {
         rafRef.current = null;
       }
     };
-  }, [applyFullState, applyRestPaths]);
+  }, [isDuplicate, applyFullState, applyRestViz, updateCoreProgress]);
 
   const openInlineSearch = () => {
     const wasOpen = hovered || pinned;
@@ -1699,6 +2174,7 @@ const YouTubeOrbWidget = ({ output }) => {
   const track = state.track;
   const trackIsRadio = track && track.source === 'radio';
   const trackIsLocal = track && track.source === 'local';
+  const trackIsDj = track && track.source === 'dj';
 
   // Single minimal semantic dot matching Flashcards & Kandly
   let dotCls = 'dot';
@@ -1723,6 +2199,9 @@ const YouTubeOrbWidget = ({ output }) => {
 
   const heroBadge = () => {
     if (!track) return null;
+    if (trackIsDj) {
+      return <span className="src-badge">DJ · PCM 48k</span>;
+    }
     if (trackIsRadio) {
       const meta = [track.codec, track.bitrate ? `${track.bitrate}k` : '']
         .filter(Boolean)
@@ -1736,68 +2215,233 @@ const YouTubeOrbWidget = ({ output }) => {
   };
 
   const showCenterAlways = !isPlaying;
+  const activeVizMeta = VIZ_MODES.find((m) => m.id === vizMode) || VIZ_MODES[0];
+
+  if (isDuplicate) return null;
 
   return (
     <div
+      ref={rootRef}
       style={{ position: 'relative', width: 520, height: 500, color: '#f4f5f8' }}
       onMouseLeave={() => setHovered(false)}
     >
       <div className="stage">
-        {/* Pure monochrome Liquid Glass orb */}
-        <div ref={glassRef} className="orb-glass" style={orbGlassStyle} />
+        {/* Glass disc behind strokes (hidden in Chill Nation mode so deep core stays crisp) */}
+        <div
+          ref={glassRef}
+          className={`orb-glass ${vizMode === 'nation' ? 'orb-glass-hidden' : ''}`}
+          style={orbGlassStyle}
+        />
 
         <svg className="orb-svg" viewBox={`0 0 ${STAGE} ${STAGE}`} width={STAGE} height={STAGE}>
           <defs>
+            <radialGradient id="ytOrbHalo" cx="50%" cy="50%" r="50%">
+              <stop offset="0%" stopColor="rgba(255,255,255,0.42)" />
+              <stop offset="60%" stopColor="rgba(255,255,255,0.12)" />
+              <stop offset="100%" stopColor="rgba(255,255,255,0)" />
+            </radialGradient>
             <linearGradient id="ytOrbRim" x1="0%" y1="0%" x2="100%" y2="100%">
-              <stop offset="0%" stopColor="rgba(255,255,255,0.52)" />
-              <stop offset="48%" stopColor="rgba(255,255,255,0.14)" />
-              <stop offset="100%" stopColor="rgba(255,255,255,0.26)" />
+              <stop offset="0%" stopColor="rgba(255,255,255,0.62)" />
+              <stop offset="48%" stopColor="rgba(255,255,255,0.16)" />
+              <stop offset="100%" stopColor="rgba(255,255,255,0.32)" />
             </linearGradient>
             <radialGradient id="ytOrbFill" cx="32%" cy="28%" r="72%">
               <stop offset="0%" stopColor="rgba(255,255,255,0.14)" />
               <stop offset="56%" stopColor="rgba(14,15,20,0.28)" />
-              <stop offset="100%" stopColor="rgba(6,7,10,0.44)" />
+              <stop offset="100%" stopColor="rgba(6,7,10,0.46)" />
             </radialGradient>
-            <linearGradient id="ytOrbInner" x1="15%" y1="0%" x2="85%" y2="100%">
-              <stop offset="0%" stopColor="rgba(255,255,255,0.34)" />
-              <stop offset="100%" stopColor="rgba(255,255,255,0.06)" />
+            <radialGradient id="ytNationCore" cx="36%" cy="28%" r="74%">
+              <stop offset="0%" stopColor="#161820" />
+              <stop offset="58%" stopColor="#08090c" />
+              <stop offset="100%" stopColor="#020204" />
+            </radialGradient>
+            <linearGradient id="ytOrbeInnerGrad" x1="15%" y1="0%" x2="85%" y2="100%">
+              <stop offset="0%" stopColor="rgba(255,255,255,0.42)" />
+              <stop offset="100%" stopColor="rgba(255,255,255,0.08)" />
             </linearGradient>
           </defs>
 
-          <path
-            ref={outerPathRef}
-            d={REST_OUTER_PATH}
-            fill="url(#ytOrbFill)"
-            stroke="url(#ytOrbRim)"
-            strokeWidth="1.25"
-          />
+          {/* Behind core disc */}
+          {vizMode === 'nation' && (
+            <g>
+              {NATION_LAYERS.map((layer, idx) => (
+                <React.Fragment key={layer.id}>
+                  {idx === NATION_LAYERS.length - 1 && (
+                    <path
+                      ref={nationGlowRef}
+                      d={REST_NATION_PATH}
+                      fill="none"
+                      stroke="#ffffff"
+                      strokeWidth="7"
+                      strokeLinejoin="round"
+                      opacity="0"
+                    />
+                  )}
+                  <path
+                    ref={(el) => {
+                      nationPathRefs.current[idx] = el;
+                    }}
+                    d={REST_NATION_PATH}
+                    fill={layer.color}
+                    opacity="0"
+                  />
+                </React.Fragment>
+              ))}
+            </g>
+          )}
 
-          <path
-            ref={innerPathRef}
-            d={REST_INNER_PATH}
-            fill="none"
-            stroke="url(#ytOrbInner)"
-            strokeWidth="0.85"
-            opacity="0.65"
-          />
+          {vizMode === 'corona' && (
+            <>
+              <circle
+                ref={haloRef}
+                cx={CX}
+                cy={CY}
+                r={CORE_R + 18}
+                fill="url(#ytOrbHalo)"
+                opacity="0"
+              />
 
-          <g ref={highlightRef}>
-            <path
-              d="M 59 68 A 56 56 0 0 1 116 42"
-              fill="none"
-              stroke="rgba(255,255,255,0.62)"
-              strokeWidth="2.1"
-              strokeLinecap="round"
-              opacity="0.6"
+              {[0, 1].map((k) => (
+                <circle
+                  key={`shock-${k}`}
+                  ref={(el) => {
+                    shockRefs.current[k] = el;
+                  }}
+                  cx={CX}
+                  cy={CY}
+                  r={CORE_R + 4}
+                  fill="none"
+                  stroke="rgba(244,245,248,0.9)"
+                  strokeWidth="1.4"
+                  opacity="0"
+                />
+              ))}
+            </>
+          )}
+
+          {vizMode === 'orbe' && (
+            <>
+              <circle
+                ref={haloRef}
+                cx={CX}
+                cy={CY}
+                r={CORE_R + 22}
+                fill="url(#ytOrbHalo)"
+                opacity="0"
+              />
+              <path
+                ref={orbeOuterRef}
+                d={REST_ORBE_OUTER}
+                fill="url(#ytOrbFill)"
+                stroke="url(#ytOrbRim)"
+                strokeWidth="1.3"
+              />
+              <path
+                ref={orbeInnerRef}
+                d={REST_ORBE_INNER}
+                fill="none"
+                stroke="url(#ytOrbeInnerGrad)"
+                strokeWidth="0.9"
+                opacity="0.65"
+              />
+            </>
+          )}
+
+          {/* Core disc */}
+          <g ref={coreGroupRef}>
+            <circle
+              ref={coreRimRef}
+              cx={CX}
+              cy={CY}
+              r={CORE_R}
+              fill={vizMode === 'nation' ? 'url(#ytNationCore)' : 'url(#ytOrbFill)'}
+              stroke="url(#ytOrbRim)"
+              strokeWidth={vizMode === 'nation' ? 1.5 : 1.2}
+              strokeOpacity="0.78"
             />
-            <circle cx="52" cy="79" r="2" fill="rgba(255,255,255,0.52)" />
+            <circle
+              cx={CX}
+              cy={CY}
+              r={CORE_R - 7}
+              fill="none"
+              stroke="rgba(255,255,255,0.14)"
+              strokeWidth="0.75"
+            />
+            <circle
+              ref={coreProgArcRef}
+              cx={CX}
+              cy={CY}
+              r={PROG_R}
+              fill="none"
+              stroke="rgba(244,245,248,0.85)"
+              strokeWidth="1.6"
+              strokeLinecap="round"
+              strokeDasharray={PROG_CIRC.toFixed(2)}
+              strokeDashoffset={PROG_CIRC.toFixed(2)}
+              transform={`rotate(-90 ${CX} ${CY})`}
+              opacity="0"
+            />
+            <path
+              d="M 70.2 83.3 A 41 41 0 0 1 113.5 64.9"
+              fill="none"
+              stroke="rgba(255,255,255,0.6)"
+              strokeWidth="1.8"
+              strokeLinecap="round"
+              opacity="0.55"
+            />
+            <circle cx="66.7" cy="90.3" r="1.5" fill="rgba(255,255,255,0.5)" />
           </g>
+
+          {/* Radial spectral crown outside core */}
+          {vizMode === 'corona' && (
+            <g>
+              {CROWN_BARS.map((bar, i) => {
+                const r2 = BAR_INNER_R + BAR_MIN_LEN;
+                return (
+                  <line
+                    key={`bar-${i}`}
+                    ref={(el) => {
+                      barRefs.current[i] = el;
+                    }}
+                    x1={(CX + bar.cos * BAR_INNER_R).toFixed(2)}
+                    y1={(CY + bar.sin * BAR_INNER_R).toFixed(2)}
+                    x2={(CX + bar.cos * r2).toFixed(2)}
+                    y2={(CY + bar.sin * r2).toFixed(2)}
+                    stroke="#f4f5f8"
+                    strokeWidth={bar.isMajor ? 1.85 : 1.55}
+                    strokeOpacity={bar.isMajor ? 0.34 : 0.18}
+                    strokeLinecap="round"
+                  />
+                );
+              })}
+              {CROWN_BARS.map((bar, i) => {
+                const rPeak = BAR_INNER_R + BAR_MIN_LEN + 3.2;
+                return (
+                  <circle
+                    key={`peak-${i}`}
+                    ref={(el) => {
+                      peakRefs.current[i] = el;
+                    }}
+                    cx={(CX + bar.cos * rPeak).toFixed(2)}
+                    cy={(CY + bar.sin * rPeak).toFixed(2)}
+                    r="1.15"
+                    fill="#f4f5f8"
+                    opacity="0"
+                  />
+                );
+              })}
+            </g>
+          )}
         </svg>
 
         <div
           className="orb-hit"
           onMouseEnter={() => setHovered(true)}
           onClick={handleOrbClick}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            cycleVizMode();
+          }}
         >
           <div className={`orb-center ${showCenterAlways ? 'orb-center-visible' : 'orb-center-hidden'}`}>
             {isPlaying ? <PauseGlyph size={17} /> : isPaused ? <PlayGlyph size={17} /> : <WaveGlyph />}
@@ -1831,6 +2475,21 @@ const YouTubeOrbWidget = ({ output }) => {
             <span className="p-title">Music</span>
           </div>
           <div className="p-hdr-actions">
+            <button
+              className={`quality-pill ${trackIsDj ? 'quality-pill-turbo' : ''}`}
+              title="Abrir mezcladora DJ en terminal (sequoia-dj)"
+              onClick={() => execAction('open-dj')}
+            >
+              DJ
+            </button>
+            <button
+              className="viz-pill"
+              title={`Estilo visual: ${activeVizMeta.title} — clic para alternar (también clic derecho en el círculo)`}
+              onClick={cycleVizMode}
+            >
+              <span className={`viz-dot viz-dot-${vizMode}`} />
+              <span>{activeVizMeta.label}</span>
+            </button>
             <button
               className={`quality-pill ${quality === 'fast' ? 'quality-pill-turbo' : ''}`}
               title={
