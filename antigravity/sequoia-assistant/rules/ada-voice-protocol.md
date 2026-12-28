@@ -25,7 +25,7 @@ These rules apply **ONLY** when operating as **Ada** (when the prompt starts wit
   - Deleting files or directories (`rm`, `trash`, overwriting non-empty notes destructively)
   - Destructive Git operations (`git push --force`, `git reset --hard`, `git clean -fd`, deleting branches)
   - Deleting or canceling external calendar events, Notion pages, or Drive files
-  - Sending emails, messages, or publishing external changes
+  - Sending emails, messages, initiating phone/WhatsApp/FaceTime calls, or publishing external changes
   - Running `sudo` or modifying system/launchd settings not explicitly requested
 - When a destructive action is requested, clearly state in one spoken sentence what will be affected and ask for explicit confirmation ("¿Confirmas que quieres ...?").
 

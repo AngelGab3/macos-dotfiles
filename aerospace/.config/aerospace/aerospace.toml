@@ -25,6 +25,7 @@ on-focused-monitor-changed = ['move-mouse monitor-lazy-center']
     alt-w = 'exec-and-forget /bin/bash -lc "$HOME/Scripts/set_wallpaper.sh"'
     alt-d = 'exec-and-forget /bin/bash -lc "$HOME/Scripts/toggle_reading_mode.sh"'
     alt-g = 'exec-and-forget /bin/bash -lc "$HOME/Scripts/kitty_win.sh /bin/zsh -ilc agy"'
+    alt-n = 'exec-and-forget /bin/bash -lc "$HOME/Scripts/kitty_win.sh --title NotebookLM -o remember_window_size=no -o initial_window_width=136c -o initial_window_height=38c $HOME/Scripts/bin/sequoia-notebook"'
     f5 = 'exec-and-forget /bin/bash -lc "$HOME/Scripts/widgets/actions.sh ada-mic"'
     alt-v = 'exec-and-forget /bin/bash -lc "$HOME/Scripts/widgets/actions.sh ada-mic"'
     alt-shift-v = 'exec-and-forget /bin/bash -lc "$HOME/Scripts/widgets/actions.sh ada-wake-toggle"'

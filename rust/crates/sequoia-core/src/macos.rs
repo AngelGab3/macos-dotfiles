@@ -87,6 +87,8 @@ pub fn enriched_path() -> String {
         "/usr/local/bin".to_string(),
         home.join(".deno/bin").to_string_lossy().into_owned(),
         home.join(".local/bin").to_string_lossy().into_owned(),
+        home.join(".cargo/bin").to_string_lossy().into_owned(),
+        "/opt/miniconda3/bin".to_string(),
         scripts_bin_dir().to_string_lossy().into_owned(),
         scripts_dir().to_string_lossy().into_owned(),
         "/usr/bin".to_string(),

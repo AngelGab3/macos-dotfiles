@@ -67,6 +67,8 @@ Configuración modular de macOS orientada al uso intensivo del teclado y gestion
 * **Typst + Neovim:** `tinymist` compila automáticamente el PDF al guardar y `<leader>t` abre la vista previa en **Sioyek** o **Skim** (con soporte de `typst-preview.nvim`).
 * **Obsidian (`obsidian.nvim`):** dos bóvedas configuradas (`personal` en `~/Notes` con notas diarias en `diario/` y `templates/`, y `kandly` en `~/Documents/My_notes/vault`), con `<leader>kp` para abrir el PDF hermano en Skim.
 * **Puente Apple Pencil en vivo (`kandly.lua`):** inserta trazos capturados desde el iPad directamente en la posición del cursor de Neovim en formato **LaTeX** (`<leader>kl`), **TikZ** (`<leader>kt`) o **SVG** (`<leader>ks`), complementado con recortes OCR (`Alt + M`) y dictado (`Alt + Shift + M`).
+* **Google Colab en Neovim + Kitty (`colab.lua`):** `jupytext.nvim`, `molten-nvim`, `image.nvim` (backend Kitty) y `colab.nvim` con venv aislado (`~/.local/share/nvim/colab-venv`). Comandos: `:ColabLogin`, `<leader>mn` / `<leader>mg` (T4) / `<leader>mL` (L4), `<leader>ms` (stop), `<leader>mi`/`<leader>mc` (Molten).
+* **Sequoia Finder (`sequoia-finder`) — sección `ESPACIOS`:** barra lateral izquierda con **Kandly** (bóveda local), **Drive** (vía `rclone lsjson`, 0 RAM fija, clic abre en navegador o Google Colab para `.ipynb`), **NotebookLM** (`sequoia-notebook` directo y acción "Enviar a NotebookLM") y **Python** (gestor unificado de entornos `uv`/`.venv`/`conda`).
 
 ### Gestión de Tiempo (Pomodoro)
 * Script autónomo en Python (`~/Scripts/pomodoro.py`) con ciclos de 25 / 5 / 15 minutos (descanso largo cada 4 ciclos) y notificaciones nativas de macOS.
@@ -152,6 +154,7 @@ open -a AeroSpace
 | `Alt + W` | Rotar wallpaper y recargar colores Pywal16 en todo el sistema |
 | `Alt + D` | Activar / desactivar Modo Lectura (escala de grises) |
 | `Alt + G` | Abrir Kitty con Antigravity CLI (`agy`) |
+| `Alt + N` | Abrir la TUI nativa de **NotebookLM** (`sequoia-notebook`) |
 | `Alt + M` | Recorte de ecuación offline (`kandly-snip`) |
 | `Alt + Shift + M` | Dictado rápido (`kandly-dictate`) |
 | `Alt + Y` | Buscar y elegir audio de YouTube (top 3, sin video ni anuncios) |
@@ -189,6 +192,7 @@ open -a AeroSpace
 | `pomo` | Controla el Pomodoro (`status`, `toggle`, `skip`, `reset`) |
 | `lg` | Abre `lazygit` con el tema configurado |
 | `agy` / `ag` / `ai` | Inicia una sesión interactiva de Antigravity CLI |
+| `nb` / `notebook` | Abre la TUI nativa de **NotebookLM** (`sequoia-notebook`) |
 | `ask "<pregunta>"` | Consulta rápida no interactiva (`agy -p`) |
 | `gdiff` | Revisa el `git diff` actual (o staged) en español con `agy` |
 | `piano` | Lanza `piano-studio` vía `uv` |

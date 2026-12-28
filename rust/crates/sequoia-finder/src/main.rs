@@ -1,7 +1,9 @@
 mod app;
+mod drive_ops;
 mod git_ops;
 mod macos_ops;
 mod preview;
+mod python_ops;
 mod theme;
 
 use app::SequoiaFinder;

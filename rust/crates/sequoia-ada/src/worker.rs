@@ -1,19 +1,17 @@
 //! Persistent warm `agy --input-format stream-json` session and NDJSON worker loop
 //! matching `Ada.app`'s `AdaRouterClient` protocol verbatim.
 
-use crate::classify::{
-    detect_level2, match_level0, match_pending_wa_reply, sanitize_for_speech, strip_wake_word,
-};
+use crate::classify::{detect_level2, sanitize_for_speech, strip_wake_word};
 use crate::exec::{
-    build_context_prefix, clear_session, load_session, route_query, save_session,
-    terminate_active_child, AdaConfig,
+    build_active_contact_card, build_context_prefix_for_turn, clear_session, load_session,
+    match_any_l0_intent, route_query, save_session, terminate_active_child, AdaConfig,
 };
-use crate::whatsapp_watch::{
-    default_pending_path, load_pending_wa_alert, whatsapp_watcher_loop, WA_PENDING_TTL_SECS,
-};
-use sequoia_core::config::{expand_path, home_dir};
+use crate::memory::{memory_md_mtime, record_session_turn, trigger_async_consolidation};
+use crate::whatsapp_watch::whatsapp_watcher_loop;
+use sequoia_core::config::home_dir;
 use sequoia_core::macos::enriched_path;
 use serde_json::{json, Value};
+use std::collections::HashSet;
 use std::io::{self, BufRead, BufReader, Write};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -30,6 +28,9 @@ struct WarmProc {
     conversation_id: Option<String>,
     started_at: Instant,
     memory_sent: bool,
+    last_memory_mtime: f64,
+    last_working_seq: u64,
+    injected_memory_ids: HashSet<i64>,
 }
 
 pub struct WarmAgySession {
@@ -152,6 +153,9 @@ impl WarmAgySession {
                             conversation_id: cid,
                             started_at: Instant::now(),
                             memory_sent: false,
+                            last_memory_mtime: 0.0,
+                            last_working_seq: 0,
+                            injected_memory_ids: HashSet::new(),
                         });
                         return true;
                     }
@@ -164,6 +168,9 @@ impl WarmAgySession {
                 conversation_id: None,
                 started_at: Instant::now(),
                 memory_sent: false,
+                last_memory_mtime: 0.0,
+                last_working_seq: 0,
+                injected_memory_ids: HashSet::new(),
             };
             Self::kill_proc(&mut tmp);
         }
@@ -173,14 +180,18 @@ impl WarmAgySession {
     pub fn ensure_started(&self) -> bool {
         let mut guard = self.inner.lock().unwrap();
         let ttl = self.cfg.session_ttl_seconds;
+        let mut expired = false;
         let alive = if let Some(ref mut wp) = *guard {
-            let expired = ttl > 0 && wp.started_at.elapsed().as_secs_f64() > ttl as f64;
+            expired = ttl > 0 && wp.started_at.elapsed().as_secs_f64() > ttl as f64;
             !expired && matches!(wp.child.try_wait(), Ok(None))
         } else {
             false
         };
         if alive {
             return true;
+        }
+        if expired {
+            trigger_async_consolidation(&self.cfg);
         }
         if let Some(mut old) = guard.take() {
             Self::kill_proc(&mut old);
@@ -201,6 +212,7 @@ impl WarmAgySession {
     }
 
     pub fn reset(self: &Arc<Self>) {
+        trigger_async_consolidation(&self.cfg);
         clear_session(&self.session_path);
         self.shutdown();
         let cloned = Arc::clone(self);
@@ -241,7 +253,18 @@ impl WarmAgySession {
             }
         };
 
-        let ctx = build_context_prefix(&self.cfg, !wp.memory_sent);
+        let cur_mem_mt = memory_md_mtime(&self.cfg);
+        let need_full_memory = !wp.memory_sent || (cur_mem_mt - wp.last_memory_mtime).abs() > 1e-6;
+        if need_full_memory {
+            wp.injected_memory_ids.clear();
+        }
+        let (ctx, latest_seq) = build_context_prefix_for_turn(
+            &self.cfg,
+            prompt,
+            need_full_memory,
+            &mut wp.injected_memory_ids,
+            wp.last_working_seq,
+        );
         let payload = json!({
             "event": "user",
             "message": { "content": format!("[ADA_VOICE] {}{}", ctx, prompt) }
@@ -258,6 +281,8 @@ impl WarmAgySession {
             );
         }
         wp.memory_sent = true;
+        wp.last_memory_mtime = cur_mem_mt;
+        wp.last_working_seq = latest_seq;
 
         let timeout_secs = self.cfg.level1_timeout_seconds.max(10);
         let kill_pid = wp.child.id() as i32;
@@ -352,6 +377,8 @@ impl WarmAgySession {
                                 .map(|s| s.trim().to_string())
                                 .filter(|s| !s.is_empty())
                                 .unwrap_or_else(|| accumulated.trim().to_string());
+                            record_session_turn(&self.cfg, "user", prompt);
+                            record_session_turn(&self.cfg, "assistant", &resp_text);
                             if let Some(ref cid) = conv_id {
                                 save_session(
                                     json!({
@@ -524,17 +551,24 @@ pub fn run_worker_loop(cfg: AdaConfig, session_path: &Path) -> i32 {
         let (is_deep, _) = detect_level2(&cleaned, force_deep);
         busy.store(true, Ordering::Relaxed);
         if !is_deep {
-            let pending_path = cfg
-                .whatsapp_pending_path
-                .as_deref()
-                .filter(|s| !s.trim().is_empty())
-                .map(expand_path)
-                .unwrap_or_else(default_pending_path);
-            let has_pending = !load_pending_wa_alert(&pending_path, WA_PENDING_TTL_SECS).is_empty();
-            if match_pending_wa_reply(&cleaned, has_pending)
-                .or_else(|| match_level0(&cleaned))
-                .is_some()
-            {
+            if let Some(l0_intent) = match_any_l0_intent(&cleaned, &cfg) {
+                if l0_intent.action == "session_reset" {
+                    warm.reset();
+                    emit(json!({
+                        "id": req_id,
+                        "event": "result",
+                        "ok": true,
+                        "tier": 0,
+                        "model": "local",
+                        "action": "session_reset",
+                        "conversation_id": Value::Null,
+                        "display_text": "Listo, empezamos una conversación nueva.",
+                        "spoken_text": "Listo, empezamos una conversación nueva.",
+                        "elapsed_seconds": (t0.elapsed().as_secs_f64() * 1000.0).round() / 1000.0,
+                    }));
+                    busy.store(false, Ordering::Relaxed);
+                    continue;
+                }
                 let mut res = route_query(&cleaned, false, None, false, false, &cfg, session_path);
                 if let Some(obj) = res.as_object_mut() {
                     obj.insert("id".to_string(), req_id);
@@ -568,6 +602,7 @@ pub fn run_worker_loop(cfg: AdaConfig, session_path: &Path) -> i32 {
                     "conversation_id": conv_id,
                     "display_text": display_text,
                     "spoken_text": spoken_text,
+                    "contact_card": build_active_contact_card(&cfg).unwrap_or(Value::Null),
                     "elapsed_seconds": (t0.elapsed().as_secs_f64() * 1000.0).round() / 1000.0,
                 }));
                 busy.store(false, Ordering::Relaxed);

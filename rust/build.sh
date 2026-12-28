@@ -10,7 +10,7 @@ cd "$ROOT_DIR"
 
 cargo build --release --workspace
 
-for bin in sequoia-fetch sequoia-finder sequoia-comandos sequoia-pomo sequoia-lock sequoia-yt sequoia-ada sequoia-live; do
+for bin in sequoia-fetch sequoia-finder sequoia-comandos sequoia-pomo sequoia-lock sequoia-yt sequoia-ada sequoia-live sequoia-notebook; do
     rm -f "$BIN_DIR/$bin"
     cp "$ROOT_DIR/target/release/$bin" "$BIN_DIR/$bin"
     chmod +x "$BIN_DIR/$bin"

@@ -254,7 +254,218 @@ pub fn detect_level2(text: &str, force_deep: bool) -> (bool, String) {
     (true, cleaned)
 }
 
-// ── Pending WhatsApp Conversational Reply Classifier ─────────────────────────
+// ── Pending WhatsApp Conversational Reply / Send / Call / Disambig Classifiers ─
+
+pub fn match_pending_send_reply(text: &str, has_pending_send: bool) -> Option<LocalIntent> {
+    static YES_RE: OnceLock<Regex> = OnceLock::new();
+    static NO_RE: OnceLock<Regex> = OnceLock::new();
+    static APPEND_RE: OnceLock<Regex> = OnceLock::new();
+    static REPLACE_RE: OnceLock<Regex> = OnceLock::new();
+    static RECIP_RE: OnceLock<Regex> = OnceLock::new();
+    if !has_pending_send {
+        return None;
+    }
+    let raw = text.trim();
+    let f = clean_folded(raw);
+    if f.is_empty() {
+        return None;
+    }
+    if re(
+        &YES_RE,
+        r"^(?:si|si\s+por\s+favor|por\s+favor|confirmo|confirmar|envialo|mandalo|envia|manda|dale|claro|va|ok|okay|adelante|si\s+envialo|si\s+mandalo|si\s+confirmo)$",
+    )
+    .is_match(&f)
+    {
+        return Some(LocalIntent::empty("wa_send_confirm"));
+    }
+    if re(
+        &NO_RE,
+        r"^(?:no|no\s+gracias|cancela|cancelar|no\s+lo\s+envies|no\s+lo\s+mandes|dejalo(?:\s+asi)?|deten|olvida|olvidalo)$",
+    )
+    .is_match(&f)
+    {
+        return Some(LocalIntent::empty("wa_send_cancel"));
+    }
+    let raw_trimmed = trim_edge_punct(raw);
+    if let Some(caps) = re(
+        &APPEND_RE,
+        r"(?i)^(?:agr[eé]gale|a[nñ][aá]dele|agrega|a[nñ]ade|ponle\s+tambi[eé]n|tambi[eé]n\s+dile)\s*(?:que|:)?\s*(.+)$",
+    )
+    .captures(raw_trimmed)
+    {
+        let extra = caps[1].trim();
+        if !extra.is_empty() {
+            return Some(LocalIntent::with_str("wa_send_edit_append", "extra", extra));
+        }
+    }
+    if let Some(caps) = re(
+        &REPLACE_RE,
+        r"(?i)^(?:(?:no[,\s]+)?mejor\s+(?:dile|escr[ií]bele|ponle|m[aá]ndale)|en\s+vez\s+de\s+eso\s+dile|c[aá]mbialo\s+(?:a|por)|mejor\s+que\s+diga)\s*(?:que|:)?\s*(.+)$",
+    )
+    .captures(raw_trimmed)
+    {
+        let msg = caps[1].trim();
+        if !msg.is_empty() {
+            return Some(LocalIntent::with_str("wa_send_edit_replace", "message", msg));
+        }
+    }
+    if let Some(caps) = re(
+        &RECIP_RE,
+        r"(?i)^(?:mejor\s+(?:a|para)|m[aá]ndaselo\s+a|env[ií]aselo\s+a|c[aá]mbialo\s+para)\s+(.+)$",
+    )
+    .captures(raw_trimmed)
+    {
+        let contact = trim_edge_punct(&caps[1]);
+        if !contact.is_empty() && contact.split_whitespace().count() <= 5 {
+            return Some(LocalIntent::with_str("wa_send_edit_recipient", "name", contact));
+        }
+    }
+    None
+}
+
+pub fn match_pending_call_reply(text: &str, has_pending_call: bool) -> Option<LocalIntent> {
+    static YES_RE: OnceLock<Regex> = OnceLock::new();
+    static NO_RE: OnceLock<Regex> = OnceLock::new();
+    if !has_pending_call {
+        return None;
+    }
+    let f = clean_folded(text);
+    if f.is_empty() {
+        return None;
+    }
+    if re(
+        &YES_RE,
+        r"^(?:si|si\s+por\s+favor|por\s+favor|confirmo|confirmar|llama|llamalo|llamala|llamale|marca|marcale|dale|claro|va|ok|okay|adelante|si\s+llama|si\s+marca|si\s+confirmo)$",
+    )
+    .is_match(&f)
+    {
+        return Some(LocalIntent::empty("call_confirm"));
+    }
+    if re(
+        &NO_RE,
+        r"^(?:no|no\s+gracias|cancela|cancelar|no\s+llames|no\s+marques|dejalo(?:\s+asi)?|deten|olvida|olvidalo)$",
+    )
+    .is_match(&f)
+    {
+        return Some(LocalIntent::empty("call_cancel"));
+    }
+    if f.contains("whatsapp") {
+        let mut params = Map::new();
+        params.insert("channel".to_string(), Value::String("whatsapp".to_string()));
+        params.insert(
+            "video".to_string(),
+            Value::Bool(f.contains("video") || f.contains("camara")),
+        );
+        return Some(LocalIntent {
+            action: "call_edit".to_string(),
+            params,
+        });
+    }
+    if f.contains("facetime") {
+        let video = f.contains("video") || f.contains("camara");
+        let mut params = Map::new();
+        params.insert(
+            "channel".to_string(),
+            Value::String(if video { "facetime" } else { "facetime_audio" }.to_string()),
+        );
+        params.insert("video".to_string(), Value::Bool(video));
+        return Some(LocalIntent {
+            action: "call_edit".to_string(),
+            params,
+        });
+    }
+    if f.contains("telefono") || f.contains("celular") || f.contains("normal") {
+        let mut params = Map::new();
+        params.insert("channel".to_string(), Value::String("phone".to_string()));
+        params.insert("video".to_string(), Value::Bool(false));
+        return Some(LocalIntent {
+            action: "call_edit".to_string(),
+            params,
+        });
+    }
+    if f.contains("videollamada") || f.contains("con video") {
+        let mut params = Map::new();
+        params.insert("channel".to_string(), Value::String(String::new()));
+        params.insert("video".to_string(), Value::Bool(true));
+        return Some(LocalIntent {
+            action: "call_edit".to_string(),
+            params,
+        });
+    }
+    None
+}
+
+pub fn match_pending_disambig_reply(
+    text: &str,
+    candidate_names: &[String],
+) -> Option<LocalIntent> {
+    if candidate_names.is_empty() {
+        return None;
+    }
+    let f = clean_folded(text);
+    if f.is_empty() {
+        return None;
+    }
+    if matches!(
+        f.as_str(),
+        "no" | "cancela" | "cancelar" | "ninguno" | "ninguna" | "olvidalo" | "dejalo"
+    ) {
+        return Some(LocalIntent::empty("disambig_cancel"));
+    }
+    let idx: Option<usize> = match f.as_str() {
+        "1" | "uno" | "el primero" | "la primera" | "primero" | "primera" | "el 1" => Some(0),
+        "2" | "dos" | "el segundo" | "la segunda" | "segundo" | "segunda" | "el 2" => Some(1),
+        "3" | "tres" | "el tercero" | "la tercera" | "tercero" | "tercera" | "el 3" => Some(2),
+        _ => None,
+    };
+    if let Some(i) = idx {
+        if i < candidate_names.len() {
+            return Some(LocalIntent::with_i64("disambig_select", "index", i as i64));
+        }
+    }
+    // Check if user said the distinguishing name of one candidate
+    let cleaned_pick = f
+        .trim_start_matches("a ")
+        .trim_start_matches("el de ")
+        .trim_start_matches("con ")
+        .trim();
+    if cleaned_pick.chars().count() >= 2 && cleaned_pick.split_whitespace().count() <= 5 {
+        let mut best: Option<(usize, i32)> = None;
+        let mut tied = false;
+        for (i, cname) in candidate_names.iter().enumerate() {
+            let cf = fold_text(cname);
+            let sc = if cf == cleaned_pick {
+                100
+            } else if cf.contains(cleaned_pick) || cleaned_pick.contains(&cf) {
+                70
+            } else {
+                0
+            };
+            if sc > 0 {
+                match best {
+                    None => {
+                        best = Some((i, sc));
+                        tied = false;
+                    }
+                    Some((_, bs)) if sc > bs => {
+                        best = Some((i, sc));
+                        tied = false;
+                    }
+                    Some((_, bs)) if sc == bs => {
+                        tied = true;
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if !tied {
+            if let Some((i, _)) = best {
+                return Some(LocalIntent::with_i64("disambig_select", "index", i as i64));
+            }
+        }
+    }
+    None
+}
 
 pub fn match_pending_wa_reply(text: &str, has_pending: bool) -> Option<LocalIntent> {
     static YES_RE: OnceLock<Regex> = OnceLock::new();
@@ -337,10 +548,27 @@ pub fn match_level0(text: &str) -> Option<LocalIntent> {
     static INFO_Q_GUARD: OnceLock<Regex> = OnceLock::new();
     static COMPOUND_Y_RE: OnceLock<Regex> = OnceLock::new();
     static MEM_ADD_RE: OnceLock<Regex> = OnceLock::new();
+    static MEM_CORE_RE: OnceLock<Regex> = OnceLock::new();
+    static MEM_QUERY_RE: OnceLock<Regex> = OnceLock::new();
+    static MEM_LIST_RE: OnceLock<Regex> = OnceLock::new();
+    static MEM_FORGET_RE: OnceLock<Regex> = OnceLock::new();
+    static CALL_WA_VID_RE: OnceLock<Regex> = OnceLock::new();
+    static CALL_FT_VID_RE: OnceLock<Regex> = OnceLock::new();
+    static CALL_VID_AUTO_RE: OnceLock<Regex> = OnceLock::new();
+    static CALL_FT_AUD_RE: OnceLock<Regex> = OnceLock::new();
+    static CALL_WA_AUD_RE: OnceLock<Regex> = OnceLock::new();
+    static CALL_PHONE_RE: OnceLock<Regex> = OnceLock::new();
+    static CALL_AUTO_RE: OnceLock<Regex> = OnceLock::new();
+    static CALL_LAST_RE: OnceLock<Regex> = OnceLock::new();
     static WA_FAV_ADD_RE: OnceLock<Regex> = OnceLock::new();
     static WA_FAV_REM_RE: OnceLock<Regex> = OnceLock::new();
     static WA_OPEN_RE: OnceLock<Regex> = OnceLock::new();
     static WA_LAST_RE: OnceLock<Regex> = OnceLock::new();
+    static WA_SEND_RE1: OnceLock<Regex> = OnceLock::new();
+    static WA_SEND_RE2: OnceLock<Regex> = OnceLock::new();
+    static WA_SEND_RE3: OnceLock<Regex> = OnceLock::new();
+    static WA_SEND_RE4: OnceLock<Regex> = OnceLock::new();
+    static WA_REPLY_LAST_RE: OnceLock<Regex> = OnceLock::new();
     static PLAY_RE: OnceLock<Regex> = OnceLock::new();
     static PLAY_BAD_RE: OnceLock<Regex> = OnceLock::new();
     static VOL_REL_RE: OnceLock<Regex> = OnceLock::new();
@@ -361,7 +589,24 @@ pub fn match_level0(text: &str) -> Option<LocalIntent> {
     let raw_trimmed = trim_edge_punct(raw);
     let raw_mem = raw.trim_matches(|c: char| c.is_whitespace() || matches!(c, '¿' | '?' | '¡' | '!'));
 
-    // 0a. Persistent memory ("recuerda que ...", preserving accents; never "recuérdame")
+    // 0a. Persistent memory: core profile, add, query, list, forget (never "recuérdame" or "olvida todo")
+    if let Some(caps) = re(
+        &MEM_CORE_RE,
+        r"(?i)^(?:guarda|anota)\s+en\s+(?:tu\s+|mi\s+)?perfil(?:\s+que)?\s+(.+)$",
+    )
+    .captures(raw_mem)
+    {
+        let mem_text = caps[1].trim().trim_end_matches('.').trim();
+        if !mem_text.is_empty() {
+            let mut params = Map::new();
+            params.insert("text".to_string(), Value::String(mem_text.to_string()));
+            params.insert("category".to_string(), Value::String("core".to_string()));
+            return Some(LocalIntent {
+                action: "memory_add".to_string(),
+                params,
+            });
+        }
+    }
     if let Some(caps) = re(
         &MEM_ADD_RE,
         r"(?i)^(?:recuerda\s+que|acu[eé]rdate\s+(?:de\s+)?que|guarda\s+en\s+(?:tu\s+)?memoria(?:\s+que)?|anota\s+en\s+(?:tu\s+)?memoria(?:\s+que)?)\s+(.+)$",
@@ -372,6 +617,173 @@ pub fn match_level0(text: &str) -> Option<LocalIntent> {
         if !mem_text.is_empty() {
             return Some(LocalIntent::with_str("memory_add", "text", mem_text));
         }
+    }
+    if let Some(caps) = re(
+        &MEM_FORGET_RE,
+        r"(?i)^(?:olvida\s+(?:que|lo\s+de)\s+|(?:borra|elimina|quita|olvida)\s+de\s+(?:tu\s+)?memoria\s+(?:que\s+|lo\s+de\s+)?)(.+)$",
+    )
+    .captures(raw_mem)
+    {
+        let target = caps[1].trim().trim_end_matches('.').trim();
+        if !target.is_empty() {
+            return Some(LocalIntent::with_str("memory_forget", "query", target));
+        }
+    }
+    if re(
+        &MEM_LIST_RE,
+        r"^(?:que\s+(?:tienes|guardas)\s+en\s+(?:tu\s+)?memoria|muestrame\s+tu\s+memoria|lee\s+tu\s+memoria|que\s+recuerdas\s+de\s+mi)$",
+    )
+    .is_match(&f_clean)
+    {
+        return Some(LocalIntent::with_str("memory_query", "query", ""));
+    }
+    if let Some(caps) = re(
+        &MEM_QUERY_RE,
+        r"(?i)^(?:qu[eé]\s+recuerdas\s+(?:sobre|de)\s+|qu[eé]\s+sabes\s+(?:sobre|de)\s+mi\s+|qu[eé]\s+tienes\s+guardado\s+(?:sobre|de)\s+|busca\s+en\s+(?:tu\s+)?memoria\s+(?:sobre\s+)?)(.+)$",
+    )
+    .captures(raw_trimmed)
+    {
+        let q = trim_edge_punct(&caps[1]);
+        if !q.is_empty() && q.split_whitespace().count() <= 6 {
+            return Some(LocalIntent::with_str("memory_query", "query", q));
+        }
+    }
+
+    // 0a1. Phone / FaceTime / WhatsApp Calling (mandatory confirmation before dialing!)
+    if let Some(caps) = re(
+        &CALL_WA_VID_RE,
+        r"(?i)^(?:haz\s+una\s+|inicia\s+una\s+)?videollamada\s+(?:a\s+|con\s+)?(.+?)\s+(?:por|en)\s+whatsapp$|^(?:haz\s+una\s+)?videollamada\s+(?:por|en)\s+whatsapp\s+(?:a\s+|con\s+)(.+)$",
+    )
+    .captures(raw_trimmed)
+    {
+        let c = trim_edge_punct(&first_nonempty_group(&caps)).to_string();
+        if !c.is_empty() && c.split_whitespace().count() <= 6 {
+            let mut params = Map::new();
+            params.insert("name".to_string(), Value::String(c));
+            params.insert("channel".to_string(), Value::String("whatsapp".to_string()));
+            params.insert("video".to_string(), Value::Bool(true));
+            return Some(LocalIntent { action: "call_draft".to_string(), params });
+        }
+    }
+    if let Some(caps) = re(
+        &CALL_FT_VID_RE,
+        r"(?i)^(?:(?:haz\s+una\s+)?videollamada\s+(?:a\s+|con\s+)?(.+?)\s+por\s+facetime|(?:haz\s+una\s+)?videollamada\s+por\s+facetime\s+(?:a\s+|con\s+)(.+)|facetime\s+(?:con\s+|a\s+)(.+))$",
+    )
+    .captures(raw_trimmed)
+    {
+        let c = trim_edge_punct(&first_nonempty_group(&caps)).to_string();
+        if !c.is_empty() && c.split_whitespace().count() <= 6 {
+            let mut params = Map::new();
+            params.insert("name".to_string(), Value::String(c));
+            params.insert("channel".to_string(), Value::String("facetime".to_string()));
+            params.insert("video".to_string(), Value::Bool(true));
+            return Some(LocalIntent { action: "call_draft".to_string(), params });
+        }
+    }
+    if let Some(caps) = re(
+        &CALL_VID_AUTO_RE,
+        r"(?i)^(?:haz\s+una\s+|inicia\s+una\s+)?videollamada\s+(?:a|con)\s+(.+)$",
+    )
+    .captures(raw_trimmed)
+    {
+        let c = trim_edge_punct(&caps[1]).to_string();
+        let cf = fold_text(&c);
+        if !c.is_empty()
+            && c.split_whitespace().count() <= 5
+            && !cf.contains(" para ")
+            && !cf.contains(" porque ")
+            && !cf.contains(" cuando ")
+        {
+            let mut params = Map::new();
+            params.insert("name".to_string(), Value::String(c));
+            params.insert("channel".to_string(), Value::String("auto".to_string()));
+            params.insert("video".to_string(), Value::Bool(true));
+            return Some(LocalIntent { action: "call_draft".to_string(), params });
+        }
+    }
+    if let Some(caps) = re(
+        &CALL_FT_AUD_RE,
+        r"(?i)^(?:facetime\s+(?:de\s+)?audio\s+(?:a|con)\s+(.+)|(?:llama|ll[aá]male|marca|m[aá]rcale)\s+a\s+(.+?)\s+por\s+facetime(?:\s+audio)?)$",
+    )
+    .captures(raw_trimmed)
+    {
+        let c = trim_edge_punct(&first_nonempty_group(&caps)).to_string();
+        if !c.is_empty() && c.split_whitespace().count() <= 6 {
+            let mut params = Map::new();
+            params.insert("name".to_string(), Value::String(c));
+            params.insert("channel".to_string(), Value::String("facetime_audio".to_string()));
+            params.insert("video".to_string(), Value::Bool(false));
+            return Some(LocalIntent { action: "call_draft".to_string(), params });
+        }
+    }
+    if let Some(caps) = re(
+        &CALL_WA_AUD_RE,
+        r"(?i)^(?:(?:llama|ll[aá]male|marca|m[aá]rcale)\s+a\s+(.+?)\s+(?:por|en)\s+whatsapp|(?:haz\s+una\s+)?llamada(?:\s+de\s+voz)?\s+(?:de|por|en)\s+whatsapp\s+a\s+(.+)|(?:haz\s+una\s+)?llamada\s+a\s+(.+?)\s+(?:por|en)\s+whatsapp)$",
+    )
+    .captures(raw_trimmed)
+    {
+        let c = trim_edge_punct(&first_nonempty_group(&caps)).to_string();
+        if !c.is_empty() && c.split_whitespace().count() <= 6 {
+            let mut params = Map::new();
+            params.insert("name".to_string(), Value::String(c));
+            params.insert("channel".to_string(), Value::String("whatsapp".to_string()));
+            params.insert("video".to_string(), Value::Bool(false));
+            return Some(LocalIntent { action: "call_draft".to_string(), params });
+        }
+    }
+    if let Some(caps) = re(
+        &CALL_PHONE_RE,
+        r"(?i)^(?:llama|ll[aá]male|marca|m[aá]rcale)\s+(?:a|al)\s+(.+?)\s+por\s+(?:tel[eé]fono|celular)$",
+    )
+    .captures(raw_trimmed)
+    {
+        let c = trim_edge_punct(&caps[1]).to_string();
+        if !c.is_empty() && c.split_whitespace().count() <= 6 {
+            let mut params = Map::new();
+            params.insert("name".to_string(), Value::String(c));
+            params.insert("channel".to_string(), Value::String("phone".to_string()));
+            params.insert("video".to_string(), Value::Bool(false));
+            return Some(LocalIntent { action: "call_draft".to_string(), params });
+        }
+    }
+    if let Some(caps) = re(
+        &CALL_AUTO_RE,
+        r"(?i)^(?:(?:llama|ll[aá]male|marca|m[aá]rcale)\s+(?:a|al)\s+|(?:haz|hacer)\s+una\s+llamada\s+(?:a|al)\s+)(.+)$",
+    )
+    .captures(raw_trimmed)
+    {
+        let c = trim_edge_punct(&caps[1]).to_string();
+        let cf = fold_text(&c);
+        if !c.is_empty()
+            && c.split_whitespace().count() <= 5
+            && !cf.contains(" para ")
+            && !cf.contains(" porque ")
+            && !cf.contains(" cuando ")
+        {
+            let mut params = Map::new();
+            params.insert("name".to_string(), Value::String(c));
+            params.insert("channel".to_string(), Value::String("auto".to_string()));
+            params.insert("video".to_string(), Value::Bool(false));
+            return Some(LocalIntent { action: "call_draft".to_string(), params });
+        }
+    }
+    if let Some(caps) = re(
+        &CALL_LAST_RE,
+        r"(?i)^(?:ll[aá]male|ll[aá]malo|ll[aá]mala|m[aá]rcale)(?:\s+(?:por|en)\s+(whatsapp|facetime|tel[eé]fono))?$",
+    )
+    .captures(raw_trimmed)
+    {
+        let ch_raw = caps.get(1).map(|m| fold_text(m.as_str())).unwrap_or_default();
+        let ch = match ch_raw.as_str() {
+            "whatsapp" => "whatsapp",
+            "facetime" => "facetime_audio",
+            "telefono" => "phone",
+            _ => "auto",
+        };
+        let mut params = Map::new();
+        params.insert("channel".to_string(), Value::String(ch.to_string()));
+        params.insert("video".to_string(), Value::Bool(false));
+        return Some(LocalIntent { action: "call_last".to_string(), params });
     }
 
     // 0a2. WhatsApp favorites add / remove (preserve accents from raw)
@@ -414,7 +826,7 @@ pub fn match_level0(text: &str) -> Option<LocalIntent> {
     }
     if let Some(caps) = re(
         &WA_LAST_RE,
-        r"(?i)^(?:qu[eé]\s+me\s+escribi[oó]\s+(.+?)(?:\s+(?:en|por)\s+whatsapp)?|[uú]ltimo\s+mensaje\s+de\s+(.+?)(?:\s+(?:en|por)\s+whatsapp)?|qu[eé]\s+dijo\s+(.+?)\s+(?:en|por)\s+whatsapp)$",
+        r"(?i)^(?:qu[eé]\s+me\s+escribi[oó]\s+(.+?)(?:\s+(?:en|por)\s+whatsapp)?|[uú]ltimo\s+mensaje\s+de\s+(.+?)(?:\s+(?:en|por)\s+whatsapp)?|l[eé]e(?:me)?\s+(?:el\s+mensaje|los\s+mensajes|lo\s+que\s+(?:me\s+)?escribi[oó])\s+de\s+(.+?)(?:\s+(?:en|por)\s+whatsapp)?|l[eé]eme\s+lo\s+que\s+(?:me\s+)?escribi[oó]\s+(.+?)(?:\s+(?:en|por)\s+whatsapp)?|qu[eé]\s+dice\s+(?:el\s+mensaje\s+de\s+)?(.+?)\s+(?:en|por)\s+whatsapp|qu[eé]\s+dijo\s+(.+?)\s+(?:en|por)\s+whatsapp)$",
     )
     .captures(raw_trimmed)
     {
@@ -422,6 +834,52 @@ pub fn match_level0(text: &str) -> Option<LocalIntent> {
         let contact = trim_edge_punct(&raw_c);
         if !contact.is_empty() && contact.split_whitespace().count() <= 6 {
             return Some(LocalIntent::with_str("wa_last_from", "name", contact));
+        }
+    }
+
+    // 0a4. WhatsApp send / reply draft (mandatory confirmation before sending!)
+    let send_patterns: [(&OnceLock<Regex>, &str); 4] = [
+        (
+            &WA_SEND_RE1,
+            r"(?i)^(?:m[aá]ndale|manda|env[ií]ale|env[ií]a)\s+(?:un\s+)?(?:mensaje(?:\s+(?:de|por)\s+whatsapp)?|whatsapp)\s+a\s+(.+?)\s*(?:diciendo(?:\s+que)?|que\s+diga|:)\s*(.+)$",
+        ),
+        (
+            &WA_SEND_RE2,
+            r"(?i)^(?:dile|escr[ií]bele)\s+a\s+(.+?)\s+(?:por|en)\s+whatsapp\s+(?:que|diciendo(?:\s+que)?|:)\s*(.+)$",
+        ),
+        (
+            &WA_SEND_RE3,
+            r"(?i)^escr[ií]bele\s+a\s+(.+?)\s+(?:diciendo(?:\s+que)?|que\s+diga|:)\s*(.+)$",
+        ),
+        (
+            &WA_SEND_RE4,
+            r"(?i)^(?:resp[oó]ndele|cont[eé]stale)\s+a\s+(.+?)\s+(?:por\s+whatsapp\s+)?(?:que|diciendo(?:\s+que)?|:)\s*(.+)$",
+        ),
+    ];
+    for (cell, pat) in send_patterns {
+        if let Some(caps) = re(cell, pat).captures(raw_trimmed) {
+            let contact = trim_edge_punct(&caps[1]);
+            let msg = caps[2].trim();
+            if !contact.is_empty() && contact.split_whitespace().count() <= 6 && !msg.is_empty() {
+                let mut params = Map::new();
+                params.insert("name".to_string(), Value::String(contact.to_string()));
+                params.insert("message".to_string(), Value::String(msg.to_string()));
+                return Some(LocalIntent {
+                    action: "wa_send_draft".to_string(),
+                    params,
+                });
+            }
+        }
+    }
+    if let Some(caps) = re(
+        &WA_REPLY_LAST_RE,
+        r"(?i)^(?:resp[oó]ndele|cont[eé]stale)\s+(?:por\s+whatsapp\s+)?(?:que|diciendo(?:\s+que)?|:)\s*(.+)$",
+    )
+    .captures(raw_trimmed)
+    {
+        let msg = caps[1].trim();
+        if !msg.is_empty() {
+            return Some(LocalIntent::with_str("wa_reply_last", "message", msg));
         }
     }
 
@@ -540,6 +998,14 @@ pub fn match_level0(text: &str) -> Option<LocalIntent> {
     .is_match(&f_clean)
     {
         return Some(LocalIntent::empty("wa_read_pending"));
+    }
+    if Regex::new(
+        r"^(?:que\s+mensajes\s+me\s+llegaron|mensajes\s+pendientes(?:\s+de\s+whatsapp)?|resumen\s+pendiente\s+de\s+whatsapp|que\s+me\s+perdi\s+en\s+whatsapp)$",
+    )
+    .unwrap()
+    .is_match(&f_clean)
+    {
+        return Some(LocalIntent::empty("wa_deferred_summary"));
     }
     if Regex::new(
         r"^(?:tengo\s+(?:mensajes\s+(?:nuevos\s+|sin\s+leer\s+)?(?:de|en)\s+)?whatsapp|mensajes\s+(?:nuevos\s+|sin\s+leer\s+)?(?:de|en)\s+whatsapp|revisa\s+(?:mi\s+|el\s+)?whatsapp|quien\s+me\s+escribio(?:\s+(?:en|por)\s+whatsapp)?)$",

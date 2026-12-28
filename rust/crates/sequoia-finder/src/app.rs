@@ -1,3 +1,9 @@
+use crate::drive_ops::{
+    detect_drive_remote, download_drive_entry, format_drive_mod_time, friendly_mime_label,
+    icon_for_drive_entry, is_colab_entry, list_drive_dir, open_drive_folder_web,
+    open_drive_in_browser, rclone_bin, trash_drive_entry, upload_local_to_drive, DriveCache,
+    DriveEntry, DriveStatus,
+};
 use crate::git_ops::{
     commit_and_push, find_enclosing_repo, inspect_repo, is_git_repo_dir, pull_repo, GitCache,
     GitInfo,
@@ -14,13 +20,18 @@ use crate::preview::{
     read_audio_preview, read_text_preview, render_image_png, render_markdown_preview,
     render_pdf_page, sibling_pdf, KittyBox, LatexResult,
 };
+use crate::python_ops::{
+    clean_python_caches, compute_env_size, create_conda_env, create_uv_venv,
+    detect_project_python_badge, discover_python_envs, install_package_in_env, list_env_packages,
+    open_kitty_with_env, remove_python_env, PyEnvInfo, PyEnvKind,
+};
 use crate::theme::{
     bg, display_width, fg, format_mtime, format_size, icon_for_entry, pad_vis, pad_vis_align,
     tag_color_by_index, truncate_vis, ACCENT_AHEAD, ACCENT_CLEAN, ACCENT_DIRTY, ACCENT_ERR,
     BG_CARD, BG_CARD_ALT, BG_HEADER, BG_MODAL, BG_SELECTED, BOLD, BORDER_ACTIVE, BORDER_SUBTLE,
     DEFAULT_BG, FG_FAINT, FG_MUTED, FG_PRIMARY, FG_SECONDARY, FINDER_TAGS, RESET,
 };
-use sequoia_core::config::{home_dir, shorten_home};
+use sequoia_core::config::{home_dir, scripts_bin_dir, shorten_home};
 use sequoia_core::macos::{enriched_path, resolve_bin, run_command_timeout};
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -46,6 +57,7 @@ pub struct DirEntry {
     pub is_symlink: bool,
     pub is_git: bool,
     pub has_tex: bool,
+    pub py_badge: Option<String>,
     pub item_count: i32, // -1 if unknown/unreadable
     pub tags: Vec<(String, i32)>,
 }
@@ -62,13 +74,28 @@ impl DirEntry {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SidebarTarget {
+    Local(PathBuf),
+    Drive,
+    NotebookLM,
+    PythonEnvs,
+}
+
 #[derive(Debug, Clone)]
 pub struct SidebarItem {
     pub label: String,
-    pub path: PathBuf,
+    pub target: SidebarTarget,
     pub section: &'static str,
     pub icon: &'static str,
     pub shortcut: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ActiveSpace {
+    Local,
+    Drive,
+    PythonEnvs,
 }
 
 #[derive(Debug, Clone)]
@@ -108,6 +135,10 @@ enum ModalKind {
     OpenWith,
     Tags,
     Info,
+    PyCreate,
+    PyInstall,
+    PyRemoveConfirm,
+    DriveTrashConfirm,
 }
 
 #[derive(Debug, Clone)]
@@ -135,6 +166,12 @@ enum BgEvent {
     ZipDone(bool, String, Option<PathBuf>),
     OpenWithReady(PathBuf, Vec<OpenWithApp>),
     InfoReady(PathBuf, Vec<(String, String)>),
+    DriveLoaded(String, DriveStatus),
+    DriveActionDone(bool, String, bool),
+    PyEnvsLoaded(Vec<PyEnvInfo>),
+    PyEnvSizeReady(PathBuf, u64),
+    PyEnvPackagesReady(PathBuf, Vec<(String, String)>),
+    PyOpDone(bool, String, bool),
 }
 
 #[derive(Debug, Clone)]
@@ -220,6 +257,11 @@ fn list_directory(
         } else {
             (false, false, 0)
         };
+        let py_badge = if is_d {
+            detect_project_python_badge(&p)
+        } else {
+            None
+        };
         entries.push(DirEntry {
             tags: read_finder_tags(&p),
             path: p,
@@ -230,6 +272,7 @@ fn list_directory(
             is_symlink: is_sym,
             is_git: is_g,
             has_tex: has_t,
+            py_badge,
             item_count: cnt,
         });
     }
@@ -271,7 +314,12 @@ fn build_sidebar_items() -> Vec<SidebarItem> {
     let mut items = Vec::new();
     let mut seen = HashSet::new();
 
-    let mut add = |label: String, path: PathBuf, section: &'static str, icon: &'static str| -> bool {
+    let mut add = |items: &mut Vec<SidebarItem>,
+                   label: String,
+                   path: PathBuf,
+                   section: &'static str,
+                   icon: &'static str|
+     -> bool {
         if !path.is_dir() {
             return false;
         }
@@ -282,7 +330,7 @@ fn build_sidebar_items() -> Vec<SidebarItem> {
         if seen.insert(key) {
             items.push(SidebarItem {
                 label,
-                path,
+                target: SidebarTarget::Local(path),
                 section,
                 icon,
                 shortcut: 0,
@@ -293,27 +341,31 @@ fn build_sidebar_items() -> Vec<SidebarItem> {
         }
     };
 
-    add("Inicio".into(), home.clone(), "Favoritos", "\u{f015}");
-    add("Desktop".into(), home.join("Desktop"), "Favoritos", "\u{f108}");
+    add(&mut items, "Inicio".into(), home.clone(), "Favoritos", "\u{f015}");
+    add(&mut items, "Desktop".into(), home.join("Desktop"), "Favoritos", "\u{f108}");
     add(
+        &mut items,
         "Documents".into(),
         home.join("Documents"),
         "Favoritos",
         "\u{f07c}",
     );
     add(
+        &mut items,
         "Downloads".into(),
         home.join("Downloads"),
         "Favoritos",
         "\u{f019}",
     );
     add(
+        &mut items,
         "Music".into(),
         home.join("Music"),
         "Favoritos",
         "\u{f001}",
     );
     add(
+        &mut items,
         "Linux".into(),
         home.join("Documents").join("Linux"),
         "Favoritos",
@@ -324,7 +376,32 @@ fn build_sidebar_items() -> Vec<SidebarItem> {
     } else {
         home.join("Documents").join("Geometry_and_Physics ")
     };
-    add("Geometry".into(), geom, "Favoritos", "\u{f1ec}");
+    add(&mut items, "Geometry".into(), geom, "Favoritos", "\u{f1ec}");
+
+    // Espacios: Kandly, Drive, NotebookLM, Python
+    let kandly_vault = home.join("Documents").join("My_notes").join("vault");
+    add(&mut items, "Kandly".into(), kandly_vault, "Espacios", "\u{f02d}");
+    items.push(SidebarItem {
+        label: "Drive".into(),
+        target: SidebarTarget::Drive,
+        section: "Espacios",
+        icon: "\u{f0c2}",
+        shortcut: 0,
+    });
+    items.push(SidebarItem {
+        label: "NotebookLM".into(),
+        target: SidebarTarget::NotebookLM,
+        section: "Espacios",
+        icon: "\u{f0eb}",
+        shortcut: 0,
+    });
+    items.push(SidebarItem {
+        label: "Python".into(),
+        target: SidebarTarget::PythonEnvs,
+        section: "Espacios",
+        icon: "\u{e73c}",
+        shortcut: 0,
+    });
 
     let zoxide = resolve_bin("zoxide", &["/opt/homebrew/bin/zoxide"]);
     let mut zcmd = Command::new(zoxide);
@@ -341,7 +418,7 @@ fn build_sidebar_items() -> Vec<SidebarItem> {
                 if nm.is_empty() || nm.starts_with('.') {
                     continue;
                 }
-                if add(nm.to_string(), p, "Recientes", "\u{f07b}") {
+                if add(&mut items, nm.to_string(), p, "Recientes", "\u{f07b}") {
                     added += 1;
                 }
                 if added >= 5 {
@@ -518,6 +595,26 @@ pub struct SequoiaFinder {
     tx: Sender<BgEvent>,
     rx: Receiver<BgEvent>,
     git_cache: GitCache,
+
+    active_space: ActiveSpace,
+    drive_remote: Option<String>,
+    drive_path: String,
+    drive_entries: Vec<DriveEntry>,
+    drive_selected_idx: usize,
+    drive_scroll: usize,
+    drive_cache: DriveCache,
+    drive_status_note: Option<String>,
+    drive_loading: bool,
+    drive_folder_ids: HashMap<String, String>,
+    pending_drive_trash: Option<DriveEntry>,
+
+    py_envs: Vec<PyEnvInfo>,
+    py_selected_idx: usize,
+    py_scroll: usize,
+    py_loading: bool,
+    py_packages_cache: HashMap<PathBuf, Vec<(String, String)>>,
+    py_sizes_requested: HashSet<PathBuf>,
+    py_packages_requested: HashSet<PathBuf>,
 }
 
 impl SequoiaFinder {
@@ -599,6 +696,24 @@ impl SequoiaFinder {
             tx,
             rx,
             git_cache,
+            active_space: ActiveSpace::Local,
+            drive_remote: None,
+            drive_path: String::new(),
+            drive_entries: Vec::new(),
+            drive_selected_idx: 0,
+            drive_scroll: 0,
+            drive_cache: DriveCache::new(),
+            drive_status_note: None,
+            drive_loading: false,
+            drive_folder_ids: HashMap::new(),
+            pending_drive_trash: None,
+            py_envs: Vec::new(),
+            py_selected_idx: 0,
+            py_scroll: 0,
+            py_loading: false,
+            py_packages_cache: HashMap::new(),
+            py_sizes_requested: HashSet::new(),
+            py_packages_requested: HashSet::new(),
         };
         app.reload_dir(None);
         app
@@ -661,12 +776,313 @@ impl SequoiaFinder {
         if !target.is_dir() {
             return;
         }
+        self.active_space = ActiveSpace::Local;
         self.cwd = target;
         self.filter_query.clear();
         self.filter_active = false;
         self.selected_idx = 0;
         self.scroll_row = 0;
         self.reload_dir(select_path);
+    }
+
+    fn activate_sidebar_target(&mut self, target: SidebarTarget) {
+        match target {
+            SidebarTarget::Local(p) => self.navigate_to(&p, None),
+            SidebarTarget::Drive => self.enter_drive_space(false),
+            SidebarTarget::NotebookLM => self.launch_notebooklm(None),
+            SidebarTarget::PythonEnvs => self.enter_python_space(false),
+        }
+    }
+
+    fn launch_notebooklm(&mut self, add_source: Option<&Path>) {
+        let bin = scripts_bin_dir().join("sequoia-notebook");
+        if !bin.is_file() {
+            self.set_status("sequoia-notebook aún no está compilado", ACCENT_DIRTY, 4.0);
+            return;
+        }
+        let bin_s = bin.to_string_lossy().into_owned();
+        if let Some(src) = add_source {
+            let src_s = src.to_string_lossy().into_owned();
+            self.run_external_tui(&bin_s, &["--add-source", &src_s], Some(&self.cwd.clone()));
+        } else {
+            self.run_external_tui(&bin_s, &[], Some(&self.cwd.clone()));
+        }
+        self.dirty_render = true;
+    }
+
+    // ── Google Drive (rclone lsjson, 0 RAM en reposo, 0 descargas) ──────────
+    fn enter_drive_space(&mut self, force_refresh: bool) {
+        self.active_space = ActiveSpace::Drive;
+        self.filter_query.clear();
+        self.filter_active = false;
+        self.kitty_has_image = false;
+        self.last_image_box = None;
+        if force_refresh {
+            self.drive_cache.invalidate(&self.drive_path);
+            self.drive_remote = None;
+        }
+        self.load_drive_dir(&self.drive_path.clone(), force_refresh);
+    }
+
+    fn load_drive_dir(&mut self, rel_path: &str, force: bool) {
+        let clean = rel_path.trim_matches('/').to_string();
+        self.drive_path = clean.clone();
+        self.drive_selected_idx = 0;
+        self.drive_scroll = 0;
+        if !force {
+            if let Some(cached) = self.drive_cache.get(&clean) {
+                self.drive_entries = cached.clone();
+                self.drive_status_note = None;
+                self.drive_loading = false;
+                self.dirty_render = true;
+                return;
+            }
+        }
+        self.drive_loading = true;
+        self.drive_status_note = None;
+        self.busy_msg = if clean.is_empty() {
+            "Consultando Google Drive…".into()
+        } else {
+            format!("Consultando Drive/{}…", clean)
+        };
+        self.dirty_render = true;
+
+        if self.headless {
+            self.drive_loading = false;
+            self.busy_msg.clear();
+            return;
+        }
+
+        let tx = self.tx.clone();
+        let wake_w = self.wake_w;
+        let cached_remote = self.drive_remote.clone();
+        thread::spawn(move || {
+            let status = if let Some(rem) = cached_remote.or_else(detect_drive_remote) {
+                let res = list_drive_dir(&rem, &clean);
+                match res {
+                    DriveStatus::Ready(v) => DriveStatus::Ready(v),
+                    other => other,
+                }
+            } else if !crate::drive_ops::is_rclone_installed() {
+                DriveStatus::NotInstalled
+            } else {
+                DriveStatus::NotConfigured
+            };
+            let _ = tx.send(BgEvent::DriveLoaded(clean, status));
+            wake_pipe(wake_w);
+        });
+    }
+
+    fn filtered_drive_entries(&self) -> Vec<&DriveEntry> {
+        let q = self.filter_query.trim().to_lowercase();
+        if q.is_empty() {
+            return self.drive_entries.iter().collect();
+        }
+        self.drive_entries
+            .iter()
+            .filter(|e| e.name.to_lowercase().contains(&q))
+            .collect()
+    }
+
+    fn current_drive_entry(&self) -> Option<DriveEntry> {
+        self.filtered_drive_entries()
+            .get(self.drive_selected_idx)
+            .cloned()
+            .cloned()
+    }
+
+    fn open_drive_entry(&mut self, entry: DriveEntry) {
+        if entry.is_dir {
+            let next_path = if self.drive_path.is_empty() {
+                entry.name.clone()
+            } else {
+                format!("{}/{}", self.drive_path.trim_matches('/'), entry.name)
+            };
+            if !entry.id.is_empty() {
+                self.drive_folder_ids.insert(next_path.clone(), entry.id);
+            }
+            self.filter_query.clear();
+            self.filter_active = false;
+            self.load_drive_dir(&next_path, false);
+        } else {
+            let (ok, msg) = open_drive_in_browser(&entry);
+            self.set_status(msg, if ok { ACCENT_AHEAD } else { ACCENT_ERR }, 3.5);
+        }
+    }
+
+    fn drive_go_up(&mut self) {
+        let clean = self.drive_path.trim_matches('/');
+        if clean.is_empty() {
+            return;
+        }
+        let parent = clean
+            .rsplit_once('/')
+            .map(|(p, _)| p.to_string())
+            .unwrap_or_default();
+        self.filter_query.clear();
+        self.filter_active = false;
+        self.load_drive_dir(&parent, false);
+    }
+
+    fn download_selected_drive_entry(&mut self) {
+        let Some(entry) = self.current_drive_entry() else {
+            return;
+        };
+        let Some(rem) = self.drive_remote.clone().or_else(detect_drive_remote) else {
+            self.set_status("Configura rclone primero (pulsa L)", ACCENT_DIRTY, 4.0);
+            return;
+        };
+        self.busy_msg = format!("Descargando {}…", entry.name);
+        self.dirty_render = true;
+        let dest = home_dir().join("Downloads");
+        let tx = self.tx.clone();
+        let wake_w = self.wake_w;
+        thread::spawn(move || {
+            let (ok, msg) = download_drive_entry(&rem, &entry, &dest);
+            let _ = tx.send(BgEvent::DriveActionDone(ok, msg, false));
+            wake_pipe(wake_w);
+        });
+    }
+
+    fn upload_local_entry_to_drive(&mut self, local_path: PathBuf) {
+        let Some(rem) = self.drive_remote.clone().or_else(detect_drive_remote) else {
+            self.set_status("Google Drive no configurado (ve a Drive → L)", ACCENT_DIRTY, 4.5);
+            return;
+        };
+        let nm = local_path
+            .file_name()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        self.busy_msg = format!("Subiendo {} a Drive…", nm);
+        self.dirty_render = true;
+        let dest_rel = self.drive_path.clone();
+        let tx = self.tx.clone();
+        let wake_w = self.wake_w;
+        thread::spawn(move || {
+            let (ok, msg) = upload_local_to_drive(&rem, &local_path, &dest_rel);
+            let _ = tx.send(BgEvent::DriveActionDone(ok, msg, true));
+            wake_pipe(wake_w);
+        });
+    }
+
+    // ── Python environments (lazy discovery, uv / conda / .venv) ────────────
+    fn enter_python_space(&mut self, force_refresh: bool) {
+        self.active_space = ActiveSpace::PythonEnvs;
+        self.filter_query.clear();
+        self.filter_active = false;
+        self.kitty_has_image = false;
+        self.last_image_box = None;
+        if !force_refresh && !self.py_envs.is_empty() {
+            self.request_selected_py_details();
+            self.dirty_render = true;
+            return;
+        }
+        self.py_loading = true;
+        self.py_sizes_requested.clear();
+        self.py_packages_requested.clear();
+        if force_refresh {
+            self.py_packages_cache.clear();
+        }
+        self.busy_msg = "Buscando entornos Python (conda / uv / .venv)…".into();
+        self.dirty_render = true;
+        if self.headless {
+            self.py_loading = false;
+            self.busy_msg.clear();
+            return;
+        }
+        let tx = self.tx.clone();
+        let wake_w = self.wake_w;
+        thread::spawn(move || {
+            let envs = discover_python_envs();
+            let _ = tx.send(BgEvent::PyEnvsLoaded(envs));
+            wake_pipe(wake_w);
+        });
+    }
+
+    fn filtered_py_envs(&self) -> Vec<&PyEnvInfo> {
+        let q = self.filter_query.trim().to_lowercase();
+        if q.is_empty() {
+            return self.py_envs.iter().collect();
+        }
+        self.py_envs
+            .iter()
+            .filter(|e| {
+                e.name.to_lowercase().contains(&q)
+                    || e.kind.badge().to_lowercase().contains(&q)
+                    || e.python_version.to_lowercase().contains(&q)
+            })
+            .collect()
+    }
+
+    fn current_py_env(&self) -> Option<PyEnvInfo> {
+        self.filtered_py_envs()
+            .get(self.py_selected_idx)
+            .cloned()
+            .cloned()
+    }
+
+    fn request_selected_py_details(&mut self) {
+        let Some(env) = self.current_py_env() else {
+            return;
+        };
+        if env.size_bytes.is_none() && self.py_sizes_requested.insert(env.path.clone()) {
+            let p = env.path.clone();
+            let tx = self.tx.clone();
+            let wake_w = self.wake_w;
+            thread::spawn(move || {
+                let sz = compute_env_size(&p);
+                let _ = tx.send(BgEvent::PyEnvSizeReady(p, sz));
+                wake_pipe(wake_w);
+            });
+        }
+        if !self.py_packages_cache.contains_key(&env.path)
+            && self.py_packages_requested.insert(env.path.clone())
+        {
+            let env_c = env.clone();
+            let tx = self.tx.clone();
+            let wake_w = self.wake_w;
+            thread::spawn(move || {
+                let pkgs = list_env_packages(&env_c);
+                let _ = tx.send(BgEvent::PyEnvPackagesReady(env_c.path, pkgs));
+                wake_pipe(wake_w);
+            });
+        }
+    }
+
+    fn spawn_py_create(&mut self, spec: &str) {
+        let raw = spec.trim();
+        let cwd = self.cwd.clone();
+        let tx = self.tx.clone();
+        let wake_w = self.wake_w;
+        if let Some(rest) = raw.strip_prefix("conda:") {
+            let mut parts = rest.splitn(2, ':');
+            let name = parts.next().unwrap_or("").trim().to_string();
+            let ver = parts.next().unwrap_or("3.12").trim().to_string();
+            if name.is_empty() {
+                self.set_status("Usa conda:<nombre>:<versión>", ACCENT_DIRTY, 3.5);
+                return;
+            }
+            self.busy_msg = format!("Creando conda env '{}'…", name);
+            self.dirty_render = true;
+            thread::spawn(move || {
+                let (ok, msg) = create_conda_env(&name, &ver);
+                let _ = tx.send(BgEvent::PyOpDone(ok, msg, true));
+                wake_pipe(wake_w);
+            });
+        } else {
+            let ver_opt = if raw.is_empty() || raw.eq_ignore_ascii_case("uv") {
+                None
+            } else {
+                Some(raw.to_string())
+            };
+            self.busy_msg = format!("Creando .venv con uv en {}…", shorten_home(&cwd));
+            self.dirty_render = true;
+            thread::spawn(move || {
+                let (ok, msg) = create_uv_venv(&cwd, ver_opt.as_deref());
+                let _ = tx.send(BgEvent::PyOpDone(ok, msg, true));
+                wake_pipe(wake_w);
+            });
+        }
     }
 
     fn current_entry(&self) -> Option<&DirEntry> {
@@ -1843,6 +2259,21 @@ impl SequoiaFinder {
                     0,
                     ("♪".into(), "Reproducir en Sequoia Orb".into(), "play_orb".into()),
                 );
+            } else if e.ext() == ".ipynb" {
+                items.insert(
+                    0,
+                    ("c".into(), "Abrir en Neovim (Colab/Molten)".into(), "open_colab_nvim".into()),
+                );
+            }
+            if !e.is_dir {
+                if matches!(e.ext().as_str(), ".pdf" | ".md" | ".txt" | ".docx" | ".tex") {
+                    items.push(("N".into(), "Enviar a NotebookLM…".into(), "send_notebooklm".into()));
+                }
+                items.push(("U".into(), "Subir a Google Drive".into(), "upload_drive".into()));
+            } else if e.path.join(".venv").is_dir() || e.path.join("venv").is_dir() {
+                items.push(("p".into(), "Python: abrir Kitty con .venv".into(), "py_open_venv".into()));
+            } else {
+                items.push(("p".into(), "Python: crear .venv con uv aquí".into(), "py_create_venv".into()));
             }
         }
         let label = if targets.len() == 1 {
@@ -1962,6 +2393,62 @@ impl SequoiaFinder {
             "latex" => {
                 if let Some(e) = entry {
                     self.trigger_latex_compile(Some(e.path));
+                }
+            }
+            "send_notebooklm" => {
+                if let Some(e) = entry {
+                    let target = if is_tex_ext(&e.ext()) && sibling_pdf(&e.path).is_file() {
+                        sibling_pdf(&e.path)
+                    } else {
+                        e.path
+                    };
+                    self.launch_notebooklm(Some(&target));
+                }
+            }
+            "upload_drive" => {
+                if let Some(e) = entry {
+                    self.upload_local_entry_to_drive(e.path);
+                }
+            }
+            "open_colab_nvim" => {
+                if let Some(e) = entry {
+                    let p_s = e.path.to_string_lossy().into_owned();
+                    let nvim = resolve_bin("nvim", &["/opt/homebrew/bin/nvim"]);
+                    self.run_external_tui(&nvim, &[&p_s], Some(&self.cwd.clone()));
+                }
+            }
+            "py_open_venv" => {
+                if let Some(e) = entry {
+                    let vdir = if e.path.join(".venv").is_dir() {
+                        e.path.join(".venv")
+                    } else {
+                        e.path.join("venv")
+                    };
+                    let env = PyEnvInfo {
+                        name: e.name.clone(),
+                        kind: PyEnvKind::ProjectVenv,
+                        python_bin: vdir.join("bin").join("python"),
+                        path: vdir,
+                        project_dir: Some(e.path),
+                        python_version: "?".into(),
+                        size_bytes: None,
+                    };
+                    let (ok, msg) = open_kitty_with_env(&env);
+                    self.set_status(msg, if ok { ACCENT_CLEAN } else { ACCENT_ERR }, 3.5);
+                }
+            }
+            "py_create_venv" => {
+                if let Some(e) = entry {
+                    self.busy_msg = format!("Creando .venv con uv en {}…", e.name);
+                    self.dirty_render = true;
+                    let tx = self.tx.clone();
+                    let wake_w = self.wake_w;
+                    let dir = e.path;
+                    thread::spawn(move || {
+                        let (ok, msg) = create_uv_venv(&dir, None);
+                        let _ = tx.send(BgEvent::PyOpDone(ok, msg, true));
+                        wake_pipe(wake_w);
+                    });
                 }
             }
             other if other.starts_with("APP:") => {
@@ -2156,6 +2643,81 @@ impl SequoiaFinder {
                         }
                     }
                 }
+                BgEvent::DriveLoaded(rel_path, status) => {
+                    self.drive_loading = false;
+                    self.busy_msg.clear();
+                    match status {
+                        DriveStatus::Ready(entries) => {
+                            if self.drive_remote.is_none() {
+                                self.drive_remote = detect_drive_remote();
+                            }
+                            self.drive_cache.insert(rel_path.clone(), entries.clone());
+                            if rel_path == self.drive_path {
+                                self.drive_entries = entries;
+                                self.drive_selected_idx = self
+                                    .drive_selected_idx
+                                    .min(self.drive_entries.len().saturating_sub(1));
+                                self.drive_status_note = None;
+                            }
+                        }
+                        DriveStatus::NotInstalled => {
+                            self.drive_entries.clear();
+                            self.drive_status_note =
+                                Some("rclone no está instalado (brew install rclone)".into());
+                        }
+                        DriveStatus::NotConfigured => {
+                            self.drive_entries.clear();
+                            self.drive_status_note = Some(
+                                "Google Drive aún no está vinculado. Pulsa L para ejecutar rclone config (crea un remoto llamado gdrive de tipo drive).".into(),
+                            );
+                        }
+                        DriveStatus::Error(msg) => {
+                            self.drive_entries.clear();
+                            self.drive_status_note = Some(msg);
+                        }
+                    }
+                    self.dirty_render = true;
+                }
+                BgEvent::DriveActionDone(ok, msg, reload) => {
+                    self.busy_msg.clear();
+                    self.set_status(msg, if ok { ACCENT_CLEAN } else { ACCENT_ERR }, 4.5);
+                    if reload && self.active_space == ActiveSpace::Drive {
+                        self.drive_cache.invalidate(&self.drive_path);
+                        self.load_drive_dir(&self.drive_path.clone(), true);
+                    }
+                }
+                BgEvent::PyEnvsLoaded(envs) => {
+                    self.py_loading = false;
+                    self.busy_msg.clear();
+                    self.py_envs = envs;
+                    self.py_selected_idx = self
+                        .py_selected_idx
+                        .min(self.py_envs.len().saturating_sub(1));
+                    self.request_selected_py_details();
+                    self.dirty_render = true;
+                }
+                BgEvent::PyEnvSizeReady(path, sz) => {
+                    if let Some(env) = self.py_envs.iter_mut().find(|e| e.path == path) {
+                        env.size_bytes = Some(sz);
+                        self.dirty_render = true;
+                    }
+                }
+                BgEvent::PyEnvPackagesReady(path, pkgs) => {
+                    self.py_packages_cache.insert(path, pkgs);
+                    self.dirty_render = true;
+                }
+                BgEvent::PyOpDone(ok, msg, reload) => {
+                    self.busy_msg.clear();
+                    self.set_status(msg, if ok { ACCENT_CLEAN } else { ACCENT_ERR }, 4.5);
+                    if reload {
+                        if self.active_space == ActiveSpace::PythonEnvs {
+                            self.enter_python_space(true);
+                        } else {
+                            let keep = self.current_entry().map(|e| e.path.clone());
+                            self.reload_dir(keep.as_deref());
+                        }
+                    }
+                }
             }
         }
     }
@@ -2185,7 +2747,13 @@ impl SequoiaFinder {
                 "ESC" => {
                     self.filter_active = false;
                     self.filter_query.clear();
-                    self.reload_dir(None);
+                    if self.active_space == ActiveSpace::Local {
+                        self.reload_dir(None);
+                    } else {
+                        self.drive_selected_idx = 0;
+                        self.py_selected_idx = 0;
+                        self.dirty_render = true;
+                    }
                 }
                 "ENTER" | "DOWN" => {
                     self.filter_active = false;
@@ -2193,18 +2761,45 @@ impl SequoiaFinder {
                 }
                 "BACKSPACE" => {
                     self.filter_query.pop();
-                    self.reload_dir(None);
+                    if self.active_space == ActiveSpace::Local {
+                        self.reload_dir(None);
+                    } else {
+                        self.drive_selected_idx = 0;
+                        self.py_selected_idx = 0;
+                        self.dirty_render = true;
+                    }
                 }
                 "SPACE" => {
                     self.filter_query.push(' ');
-                    self.reload_dir(None);
+                    if self.active_space == ActiveSpace::Local {
+                        self.reload_dir(None);
+                    } else {
+                        self.drive_selected_idx = 0;
+                        self.py_selected_idx = 0;
+                        self.dirty_render = true;
+                    }
                 }
                 k if k.chars().count() == 1 && k.chars().next().unwrap() >= ' ' => {
                     self.filter_query.push_str(k);
-                    self.reload_dir(None);
+                    if self.active_space == ActiveSpace::Local {
+                        self.reload_dir(None);
+                    } else {
+                        self.drive_selected_idx = 0;
+                        self.py_selected_idx = 0;
+                        self.dirty_render = true;
+                    }
                 }
                 _ => {}
             }
+            return;
+        }
+
+        if self.active_space == ActiveSpace::Drive {
+            self.handle_drive_key(key);
+            return;
+        }
+        if self.active_space == ActiveSpace::PythonEnvs {
+            self.handle_python_key(key);
             return;
         }
 
@@ -2631,7 +3226,270 @@ impl SequoiaFinder {
             k if k.len() == 1 && k.as_bytes()[0].is_ascii_digit() && k != "0" => {
                 let num = (k.as_bytes()[0] - b'0') as usize;
                 if let Some(it) = self.sidebar.iter().find(|it| it.shortcut == num).cloned() {
-                    self.navigate_to(&it.path, None);
+                    self.activate_sidebar_target(it.target);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn handle_drive_key(&mut self, key: &str) {
+        let len = self.filtered_drive_entries().len();
+        match key {
+            "q" | "CTRL_C" => self.running = false,
+            "ESC" => {
+                if !self.filter_query.is_empty() {
+                    self.filter_query.clear();
+                    self.drive_selected_idx = 0;
+                    self.dirty_render = true;
+                }
+            }
+            "j" | "DOWN" => {
+                if len > 0 {
+                    self.drive_selected_idx = (self.drive_selected_idx + 1).min(len - 1);
+                    self.dirty_render = true;
+                }
+            }
+            "k" | "UP" => {
+                self.drive_selected_idx = self.drive_selected_idx.saturating_sub(1);
+                self.dirty_render = true;
+            }
+            "HOME" => {
+                self.drive_selected_idx = 0;
+                self.dirty_render = true;
+            }
+            "G" | "END" => {
+                if len > 0 {
+                    self.drive_selected_idx = len - 1;
+                    self.dirty_render = true;
+                }
+            }
+            "ENTER" | "l" | "RIGHT" => {
+                if let Some(e) = self.current_drive_entry() {
+                    self.open_drive_entry(e);
+                }
+            }
+            "h" | "LEFT" | "BACKSPACE" | "-" => self.drive_go_up(),
+            "d" => self.download_selected_drive_entry(),
+            "x" | "DELETE" => {
+                if let Some(entry) = self.current_drive_entry() {
+                    self.pending_drive_trash = Some(entry.clone());
+                    self.modal = Some(ModalState {
+                        kind: ModalKind::DriveTrashConfirm,
+                        title: "Papelera de Google Drive".into(),
+                        input_text: entry.name,
+                        cursor: 0,
+                        repo_path: None,
+                        git_info: None,
+                        targets: Vec::new(),
+                        prompt_only: true,
+                        menu_items: Vec::new(),
+                        menu_idx: 0,
+                        info_rows: Vec::new(),
+                        loading: false,
+                    });
+                    self.dirty_render = true;
+                }
+            }
+            "o" => {
+                let fid = self.drive_folder_ids.get(&self.drive_path).map(|s| s.as_str());
+                let rem = self.drive_remote.clone().unwrap_or_else(|| "gdrive".into());
+                let (ok, msg) = open_drive_folder_web(&rem, &self.drive_path, fid);
+                self.set_status(msg, if ok { ACCENT_AHEAD } else { ACCENT_ERR }, 3.0);
+            }
+            "n" => {
+                self.launch_notebooklm(None);
+            }
+            "r" | "R" => self.enter_drive_space(true),
+            "L" => {
+                let rc = rclone_bin();
+                self.run_external_tui(&rc, &["config"], None);
+                self.enter_drive_space(true);
+            }
+            "/" => {
+                self.filter_active = true;
+                self.dirty_render = true;
+            }
+            "b" => {
+                self.show_sidebar = !self.show_sidebar;
+                self.dirty_render = true;
+            }
+            "p" => {
+                self.show_preview = !self.show_preview;
+                self.dirty_render = true;
+            }
+            "?" => {
+                self.modal = Some(ModalState {
+                    kind: ModalKind::Help,
+                    title: "Atajos · Sequoia Finder".into(),
+                    input_text: String::new(),
+                    cursor: 0,
+                    repo_path: None,
+                    git_info: None,
+                    targets: Vec::new(),
+                    prompt_only: false,
+                    menu_items: Vec::new(),
+                    menu_idx: 0,
+                    info_rows: Vec::new(),
+                    loading: false,
+                });
+                self.dirty_render = true;
+            }
+            k if k.len() == 1 && k.as_bytes()[0].is_ascii_digit() && k != "0" => {
+                let num = (k.as_bytes()[0] - b'0') as usize;
+                if let Some(it) = self.sidebar.iter().find(|it| it.shortcut == num).cloned() {
+                    self.activate_sidebar_target(it.target);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn handle_python_key(&mut self, key: &str) {
+        let len = self.filtered_py_envs().len();
+        match key {
+            "q" | "CTRL_C" => self.running = false,
+            "ESC" => {
+                if !self.filter_query.is_empty() {
+                    self.filter_query.clear();
+                    self.py_selected_idx = 0;
+                    self.dirty_render = true;
+                }
+            }
+            "j" | "DOWN" => {
+                if len > 0 {
+                    self.py_selected_idx = (self.py_selected_idx + 1).min(len - 1);
+                    self.request_selected_py_details();
+                    self.dirty_render = true;
+                }
+            }
+            "k" | "UP" => {
+                self.py_selected_idx = self.py_selected_idx.saturating_sub(1);
+                self.request_selected_py_details();
+                self.dirty_render = true;
+            }
+            "HOME" => {
+                self.py_selected_idx = 0;
+                self.request_selected_py_details();
+                self.dirty_render = true;
+            }
+            "G" | "END" => {
+                if len > 0 {
+                    self.py_selected_idx = len - 1;
+                    self.request_selected_py_details();
+                    self.dirty_render = true;
+                }
+            }
+            "ENTER" | "l" => {
+                if let Some(env) = self.current_py_env() {
+                    let (ok, msg) = open_kitty_with_env(&env);
+                    self.set_status(msg, if ok { ACCENT_CLEAN } else { ACCENT_ERR }, 3.5);
+                }
+            }
+            "a" | "n" => {
+                self.modal = Some(ModalState {
+                    kind: ModalKind::PyCreate,
+                    title: "Nuevo entorno Python".into(),
+                    input_text: String::new(),
+                    cursor: 0,
+                    repo_path: None,
+                    git_info: None,
+                    targets: Vec::new(),
+                    prompt_only: false,
+                    menu_items: Vec::new(),
+                    menu_idx: 0,
+                    info_rows: Vec::new(),
+                    loading: false,
+                });
+                self.dirty_render = true;
+            }
+            "i" => {
+                if let Some(env) = self.current_py_env() {
+                    self.modal = Some(ModalState {
+                        kind: ModalKind::PyInstall,
+                        title: format!("Instalar paquete en {}", truncate_vis(&env.name, 28)),
+                        input_text: String::new(),
+                        cursor: 0,
+                        repo_path: Some(env.path.clone()),
+                        git_info: None,
+                        targets: Vec::new(),
+                        prompt_only: false,
+                        menu_items: Vec::new(),
+                        menu_idx: 0,
+                        info_rows: Vec::new(),
+                        loading: false,
+                    });
+                    self.dirty_render = true;
+                }
+            }
+            "x" | "d" | "DELETE" => {
+                if let Some(env) = self.current_py_env() {
+                    if env.kind == PyEnvKind::Conda && env.name == "base" {
+                        self.set_status("No se puede eliminar conda 'base'", ACCENT_DIRTY, 3.5);
+                        return;
+                    }
+                    self.modal = Some(ModalState {
+                        kind: ModalKind::PyRemoveConfirm,
+                        title: "Eliminar entorno Python".into(),
+                        input_text: env.name.clone(),
+                        cursor: 0,
+                        repo_path: Some(env.path.clone()),
+                        git_info: None,
+                        targets: Vec::new(),
+                        prompt_only: true,
+                        menu_items: Vec::new(),
+                        menu_idx: 0,
+                        info_rows: Vec::new(),
+                        loading: false,
+                    });
+                    self.dirty_render = true;
+                }
+            }
+            "c" => {
+                self.busy_msg = "Limpiando cachés de uv y conda…".into();
+                self.dirty_render = true;
+                let tx = self.tx.clone();
+                let wake_w = self.wake_w;
+                thread::spawn(move || {
+                    let (ok, msg) = clean_python_caches();
+                    let _ = tx.send(BgEvent::PyOpDone(ok, msg, false));
+                    wake_pipe(wake_w);
+                });
+            }
+            "r" | "R" => self.enter_python_space(true),
+            "/" => {
+                self.filter_active = true;
+                self.dirty_render = true;
+            }
+            "b" => {
+                self.show_sidebar = !self.show_sidebar;
+                self.dirty_render = true;
+            }
+            "p" => {
+                self.show_preview = !self.show_preview;
+                self.dirty_render = true;
+            }
+            "?" => {
+                self.modal = Some(ModalState {
+                    kind: ModalKind::Help,
+                    title: "Atajos · Sequoia Finder".into(),
+                    input_text: String::new(),
+                    cursor: 0,
+                    repo_path: None,
+                    git_info: None,
+                    targets: Vec::new(),
+                    prompt_only: false,
+                    menu_items: Vec::new(),
+                    menu_idx: 0,
+                    info_rows: Vec::new(),
+                    loading: false,
+                });
+                self.dirty_render = true;
+            }
+            k if k.len() == 1 && k.as_bytes()[0].is_ascii_digit() && k != "0" => {
+                let num = (k.as_bytes()[0] - b'0') as usize;
+                if let Some(it) = self.sidebar.iter().find(|it| it.shortcut == num).cloned() {
+                    self.activate_sidebar_target(it.target);
                 }
             }
             _ => {}
@@ -2743,14 +3601,54 @@ impl SequoiaFinder {
                     _ => {}
                 }
             }
-            ModalKind::Trash => match key {
+            ModalKind::DriveTrashConfirm => match key {
+                "ESC" | "n" | "N" => {
+                    self.modal = None;
+                    self.pending_drive_trash = None;
+                    self.dirty_render = true;
+                }
+                "ENTER" | "y" | "Y" => {
+                    self.modal = None;
+                    if let Some(entry) = self.pending_drive_trash.take() {
+                        let Some(rem) = self.drive_remote.clone().or_else(detect_drive_remote) else {
+                            self.set_status("Configura rclone primero (pulsa L)", ACCENT_DIRTY, 4.0);
+                            return;
+                        };
+                        self.busy_msg = format!("Enviando {} a Papelera de Drive…", entry.name);
+                        self.dirty_render = true;
+                        let tx = self.tx.clone();
+                        let wake_w = self.wake_w;
+                        thread::spawn(move || {
+                            let (ok, msg) = trash_drive_entry(&rem, &entry);
+                            let _ = tx.send(BgEvent::DriveActionDone(ok, msg, true));
+                            wake_pipe(wake_w);
+                        });
+                    }
+                }
+                _ => {}
+            },
+            ModalKind::Trash | ModalKind::PyRemoveConfirm => match key {
                 "ESC" | "n" | "N" => {
                     self.modal = None;
                     self.dirty_render = true;
                 }
                 "ENTER" | "y" | "Y" => {
                     self.modal = None;
-                    self.trash_items(&m.targets);
+                    if m.kind == ModalKind::Trash {
+                        self.trash_items(&m.targets);
+                    } else if let Some(rp) = m.repo_path {
+                        if let Some(env) = self.py_envs.iter().find(|e| e.path == rp).cloned() {
+                            self.busy_msg = format!("Eliminando entorno '{}'…", env.name);
+                            self.dirty_render = true;
+                            let tx = self.tx.clone();
+                            let wake_w = self.wake_w;
+                            thread::spawn(move || {
+                                let (ok, msg) = remove_python_env(&env);
+                                let _ = tx.send(BgEvent::PyOpDone(ok, msg, true));
+                                wake_pipe(wake_w);
+                            });
+                        }
+                    }
                 }
                 _ => {}
             },
@@ -2766,7 +3664,7 @@ impl SequoiaFinder {
                 }
                 _ => {}
             },
-            ModalKind::GitPush | ModalKind::New | ModalKind::Rename => match key {
+            ModalKind::GitPush | ModalKind::New | ModalKind::Rename | ModalKind::PyCreate | ModalKind::PyInstall => match key {
                 "ESC" => {
                     self.modal = None;
                     self.dirty_render = true;
@@ -2789,6 +3687,29 @@ impl SequoiaFinder {
                         self.modal = None;
                         if let Some(t) = m.targets.first() {
                             self.rename_item(t, &m.input_text);
+                        }
+                    }
+                    ModalKind::PyCreate => {
+                        self.modal = None;
+                        self.spawn_py_create(&m.input_text);
+                    }
+                    ModalKind::PyInstall => {
+                        self.modal = None;
+                        let pkg = m.input_text.trim().to_string();
+                        if !pkg.is_empty() {
+                            if let Some(rp) = m.repo_path {
+                                if let Some(env) = self.py_envs.iter().find(|e| e.path == rp).cloned() {
+                                    self.busy_msg = format!("Instalando '{}' en {}…", pkg, env.name);
+                                    self.dirty_render = true;
+                                    let tx = self.tx.clone();
+                                    let wake_w = self.wake_w;
+                                    thread::spawn(move || {
+                                        let (ok, msg) = install_package_in_env(&env, &pkg);
+                                        let _ = tx.send(BgEvent::PyOpDone(ok, msg, true));
+                                        wake_pipe(wake_w);
+                                    });
+                                }
+                            }
                         }
                     }
                     _ => {}
@@ -2894,7 +3815,40 @@ impl SequoiaFinder {
                     "sidebar" => {
                         if btn == 0 {
                             if let Some(it) = self.sidebar.get(reg.index).cloned() {
-                                self.navigate_to(&it.path, None);
+                                self.activate_sidebar_target(it.target);
+                            }
+                        }
+                        return;
+                    }
+                    "drive_entry" => {
+                        let list_len = self.filtered_drive_entries().len();
+                        if reg.index < list_len {
+                            self.drive_selected_idx = reg.index;
+                            self.dirty_render = true;
+                            if btn == 0 {
+                                if let Some(e) = self.current_drive_entry() {
+                                    self.open_drive_entry(e);
+                                }
+                            }
+                        }
+                        return;
+                    }
+                    "py_env" => {
+                        let list_len = self.filtered_py_envs().len();
+                        if reg.index < list_len {
+                            self.py_selected_idx = reg.index;
+                            self.request_selected_py_details();
+                            self.dirty_render = true;
+                            let is_double = self.last_click.1 == "py_env"
+                                && self.last_click.2 == reg.index
+                                && now.duration_since(self.last_click.0)
+                                    < Duration::from_millis(420);
+                            self.last_click = (now, "py_env", reg.index);
+                            if is_double {
+                                if let Some(env) = self.current_py_env() {
+                                    let (ok, msg) = open_kitty_with_env(&env);
+                                    self.set_status(msg, if ok { ACCENT_CLEAN } else { ACCENT_ERR }, 3.5);
+                                }
                             }
                         }
                         return;
@@ -2971,6 +3925,9 @@ impl SequoiaFinder {
                 };
                 return (format!("TeX{}", cnt), ACCENT_AHEAD);
             }
+            if let Some(ref pyb) = entry.py_badge {
+                return (pyb.clone(), ACCENT_CLEAN);
+            }
             if entry.item_count == 0 {
                 return ("vacía".to_string(), FG_FAINT);
             }
@@ -3031,6 +3988,47 @@ impl SequoiaFinder {
     }
 
     fn render_header(&self, total_w: usize) -> String {
+        if self.active_space == ActiveSpace::Drive {
+            let p = if self.drive_path.is_empty() {
+                "Mi unidad".to_string()
+            } else {
+                format!("Mi unidad / {}", self.drive_path)
+            };
+            let rem = self.drive_remote.as_deref().unwrap_or("sin vincular");
+            let right_txt = format!("{}{} · r:refrescar {}", fg(FG_MUTED), rem, RESET);
+            let right_vis = display_width(&right_txt);
+            let left_w = total_w.saturating_sub(right_vis + 6).max(10);
+            let left = format!(
+                "{}{}{} \u{f0c2}  Drive / {}{}{}",
+                bg(BG_HEADER),
+                BOLD,
+                fg(FG_PRIMARY),
+                truncate_vis(&p, left_w),
+                RESET,
+                bg(BG_HEADER)
+            );
+            let gap = total_w
+                .saturating_sub(display_width(&left) + right_vis)
+                .max(1);
+            return format!("{}{}{}{}", left, " ".repeat(gap), right_txt, RESET);
+        }
+        if self.active_space == ActiveSpace::PythonEnvs {
+            let right_txt = format!("{}{} entornos · uv/conda/.venv {}", fg(FG_MUTED), self.py_envs.len(), RESET);
+            let right_vis = display_width(&right_txt);
+            let left = format!(
+                "{}{}{} \u{e73c}  Entornos Python{}{}",
+                bg(BG_HEADER),
+                BOLD,
+                fg(FG_PRIMARY),
+                RESET,
+                bg(BG_HEADER)
+            );
+            let gap = total_w
+                .saturating_sub(display_width(&left) + right_vis)
+                .max(1);
+            return format!("{}{}{}{}", left, " ".repeat(gap), right_txt, RESET);
+        }
+
         let crumb = shorten_home(&self.cwd);
         let mode_lbl = if self.view_mode == "cards" {
             "Tarjetas"
@@ -3107,9 +4105,14 @@ impl SequoiaFinder {
                 }
             }
 
-            let active = fs::canonicalize(&it.path)
-                .map(|p| p == cwd_res)
-                .unwrap_or(false);
+            let active = match (&it.target, &self.active_space) {
+                (SidebarTarget::Local(p), ActiveSpace::Local) => {
+                    fs::canonicalize(p).map(|cp| cp == cwd_res).unwrap_or(false)
+                }
+                (SidebarTarget::Drive, ActiveSpace::Drive) => true,
+                (SidebarTarget::PythonEnvs, ActiveSpace::PythonEnvs) => true,
+                _ => false,
+            };
             let sc = if it.shortcut > 0 {
                 format!("{} ", it.shortcut)
             } else {
@@ -3545,6 +4548,424 @@ impl SequoiaFinder {
         }
     }
 
+    fn render_drive_pane(
+        &mut self,
+        width: usize,
+        height: usize,
+        start_row: usize,
+        start_col: usize,
+    ) -> Vec<String> {
+        let mut lines = Vec::new();
+        if let Some(ref note) = self.drive_status_note {
+            let pad_top = (height / 3).max(1);
+            for _ in 0..pad_top {
+                lines.push(" ".repeat(width));
+            }
+            lines.push(pad_vis_align(
+                &format!("{}{}\u{f0c2}  Google Drive (sin montaje local){}", BOLD, fg(FG_PRIMARY), RESET),
+                width,
+                "center",
+            ));
+            lines.push(" ".repeat(width));
+            lines.push(pad_vis_align(
+                &format!("{}{}{}", fg(FG_MUTED), truncate_vis(note, width.saturating_sub(4)), RESET),
+                width,
+                "center",
+            ));
+            lines.push(" ".repeat(width));
+            lines.push(pad_vis_align(
+                &format!("{}Pulsa L para abrir rclone config · r para reintentar{}", fg(ACCENT_AHEAD), RESET),
+                width,
+                "center",
+            ));
+            while lines.len() < height {
+                lines.push(" ".repeat(width));
+            }
+            lines.truncate(height);
+            return lines;
+        }
+
+        let filtered: Vec<DriveEntry> = self.filtered_drive_entries().into_iter().cloned().collect();
+        if filtered.is_empty() {
+            let msg = if self.drive_loading {
+                "Cargando Google Drive…"
+            } else if !self.filter_query.is_empty() {
+                "Sin coincidencias"
+            } else {
+                "Carpeta vacía"
+            };
+            let pad_top = (height / 2).saturating_sub(1).max(1);
+            for _ in 0..pad_top {
+                lines.push(" ".repeat(width));
+            }
+            lines.push(pad_vis_align(
+                &format!("{}{}{}", fg(FG_MUTED), msg, RESET),
+                width,
+                "center",
+            ));
+            while lines.len() < height {
+                lines.push(" ".repeat(width));
+            }
+            lines.truncate(height);
+            return lines;
+        }
+
+        if self.drive_selected_idx < self.drive_scroll {
+            self.drive_scroll = self.drive_selected_idx;
+        } else if self.drive_selected_idx >= self.drive_scroll + height {
+            self.drive_scroll = self.drive_selected_idx + 1 - height;
+        }
+        self.drive_scroll = self.drive_scroll.min(filtered.len().saturating_sub(height));
+
+        for off in 0..height {
+            let idx = self.drive_scroll + off;
+            if idx >= filtered.len() {
+                lines.push(" ".repeat(width));
+                continue;
+            }
+            let e = &filtered[idx];
+            let sel = idx == self.drive_selected_idx;
+            let (glyph, gcol) = icon_for_drive_entry(e);
+            let sub = if e.is_dir {
+                "Carpeta".to_string()
+            } else if is_colab_entry(e) {
+                "Colab".to_string()
+            } else if e.size > 0 {
+                format!("{} · {}", friendly_mime_label(e), format_size(e.size))
+            } else {
+                friendly_mime_label(e).to_string()
+            };
+            let sub_w = display_width(&sub).min(24);
+            let name_w = width.saturating_sub(sub_w + 7).max(6);
+            let nm = truncate_vis(&e.name, name_w);
+            let fill = if sel { bg(BG_SELECTED) } else { String::new() };
+            let left = format!(
+                "{} {}{}{}{} {}{}{}{}{}",
+                fill,
+                fg(gcol),
+                glyph,
+                RESET,
+                fill,
+                if sel { BOLD } else { "" },
+                fg(FG_PRIMARY),
+                nm,
+                RESET,
+                fill
+            );
+            let right = format!("{}{} {}", fg(FG_MUTED), truncate_vis(&sub, sub_w), RESET);
+            let gap = width
+                .saturating_sub(display_width(&left) + display_width(&right))
+                .max(1);
+            lines.push(format!("{}{}{}{}{}", left, fill, " ".repeat(gap), right, RESET));
+            self.click_regions.push(ClickRegion {
+                row: start_row + off,
+                col_start: start_col,
+                col_end: start_col + width - 1,
+                row_end: start_row + off,
+                kind: "drive_entry",
+                index: idx,
+            });
+        }
+        lines
+    }
+
+    fn render_drive_preview(&self, width: usize, height: usize) -> Vec<String> {
+        let mut lines = Vec::new();
+        let inner_w = width.saturating_sub(2).max(6);
+        let Some(e) = self.current_drive_entry() else {
+            lines.push(pad_vis(&format!(" {}Sin selección{}", fg(FG_MUTED), RESET), width));
+            while lines.len() < height {
+                lines.push(" ".repeat(width));
+            }
+            return lines;
+        };
+        let (glyph, gcol) = icon_for_drive_entry(&e);
+        lines.push(pad_vis(
+            &format!(
+                " {}{}{} {}{}{}{}",
+                fg(gcol),
+                glyph,
+                RESET,
+                BOLD,
+                fg(FG_PRIMARY),
+                truncate_vis(&e.name, inner_w.saturating_sub(3)),
+                RESET
+            ),
+            width,
+        ));
+        lines.push(pad_vis(
+            &format!(" {}☁ En Google Drive (0 B en disco){}", fg(ACCENT_AHEAD), RESET),
+            width,
+        ));
+        lines.push(format!(
+            " {}{}{}",
+            fg(BORDER_SUBTLE),
+            "─".repeat(inner_w),
+            RESET
+        ));
+        let rows = [
+            ("Tipo", friendly_mime_label(&e).to_string()),
+            (
+                "Tamaño",
+                if e.is_dir {
+                    "—".into()
+                } else if e.size > 0 {
+                    format_size(e.size)
+                } else {
+                    "Google native".into()
+                },
+            ),
+            ("Modificado", format_drive_mod_time(&e.mod_time)),
+            (
+                "ID",
+                if e.id.is_empty() {
+                    "—".into()
+                } else {
+                    truncate_vis(&e.id, inner_w.saturating_sub(12))
+                },
+            ),
+        ];
+        for (k, v) in rows {
+            lines.push(pad_vis(
+                &format!(
+                    " {}{}{}{}{}",
+                    fg(FG_MUTED),
+                    pad_vis(k, 11),
+                    fg(FG_PRIMARY),
+                    truncate_vis(&v, inner_w.saturating_sub(12)),
+                    RESET
+                ),
+                width,
+            ));
+        }
+        lines.push(" ".repeat(width));
+        let action_hint = if is_colab_entry(&e) {
+            "Enter / clic: abrir en Google Colab"
+        } else if e.is_dir {
+            "Enter / clic: entrar a la carpeta"
+        } else {
+            "Enter / clic: abrir en navegador"
+        };
+        lines.push(pad_vis(&format!(" {}{}{}", fg(ACCENT_CLEAN), action_hint, RESET), width));
+        lines.push(pad_vis(&format!(" {}d: descargar a ~/Downloads{}", fg(FG_MUTED), RESET), width));
+        lines.push(pad_vis(&format!(" {}x: enviar a Papelera de Drive{}", fg(FG_MUTED), RESET), width));
+        lines.push(pad_vis(&format!(" {}o: abrir carpeta en Drive web{}", fg(FG_MUTED), RESET), width));
+        lines.push(pad_vis(&format!(" {}n: abrir NotebookLM (TUI){}", fg(FG_MUTED), RESET), width));
+        lines.push(pad_vis(&format!(" {}r: refrescar · L: rclone config{}", fg(FG_MUTED), RESET), width));
+        while lines.len() < height {
+            lines.push(" ".repeat(width));
+        }
+        lines.truncate(height);
+        lines
+    }
+
+    fn render_python_pane(
+        &mut self,
+        width: usize,
+        height: usize,
+        start_row: usize,
+        start_col: usize,
+    ) -> Vec<String> {
+        let mut lines = Vec::new();
+        let filtered: Vec<PyEnvInfo> = self.filtered_py_envs().into_iter().cloned().collect();
+        if filtered.is_empty() {
+            let msg = if self.py_loading {
+                "Buscando entornos Python…"
+            } else if !self.filter_query.is_empty() {
+                "Sin coincidencias"
+            } else {
+                "No se encontraron entornos"
+            };
+            let pad_top = (height / 2).saturating_sub(1).max(1);
+            for _ in 0..pad_top {
+                lines.push(" ".repeat(width));
+            }
+            lines.push(pad_vis_align(
+                &format!("{}{}{}", fg(FG_MUTED), msg, RESET),
+                width,
+                "center",
+            ));
+            while lines.len() < height {
+                lines.push(" ".repeat(width));
+            }
+            lines.truncate(height);
+            return lines;
+        }
+
+        if self.py_selected_idx < self.py_scroll {
+            self.py_scroll = self.py_selected_idx;
+        } else if self.py_selected_idx >= self.py_scroll + height {
+            self.py_scroll = self.py_selected_idx + 1 - height;
+        }
+        self.py_scroll = self.py_scroll.min(filtered.len().saturating_sub(height));
+
+        for off in 0..height {
+            let idx = self.py_scroll + off;
+            if idx >= filtered.len() {
+                lines.push(" ".repeat(width));
+                continue;
+            }
+            let env = &filtered[idx];
+            let sel = idx == self.py_selected_idx;
+            let badge_col = match env.kind {
+                PyEnvKind::ProjectVenv => ACCENT_CLEAN,
+                PyEnvKind::Conda => ACCENT_AHEAD,
+                PyEnvKind::UvTool => ACCENT_DIRTY,
+            };
+            let sz_txt = env
+                .size_bytes
+                .map(format_size)
+                .unwrap_or_else(|| "…".into());
+            let right_str = format!("{} · {} · {}", env.kind.badge(), env.python_version, sz_txt);
+            let right_w = display_width(&right_str).min(30);
+            let name_w = width.saturating_sub(right_w + 6).max(6);
+            let nm = truncate_vis(&env.name, name_w);
+            let fill = if sel { bg(BG_SELECTED) } else { String::new() };
+            let left = format!(
+                "{} {}\u{e73c}{}{} {}{}{}{}{}",
+                fill,
+                fg(badge_col),
+                RESET,
+                fill,
+                if sel { BOLD } else { "" },
+                fg(FG_PRIMARY),
+                nm,
+                RESET,
+                fill
+            );
+            let right = format!("{}{} {}", fg(badge_col), truncate_vis(&right_str, right_w), RESET);
+            let gap = width
+                .saturating_sub(display_width(&left) + display_width(&right))
+                .max(1);
+            lines.push(format!("{}{}{}{}{}", left, fill, " ".repeat(gap), right, RESET));
+            self.click_regions.push(ClickRegion {
+                row: start_row + off,
+                col_start: start_col,
+                col_end: start_col + width - 1,
+                row_end: start_row + off,
+                kind: "py_env",
+                index: idx,
+            });
+        }
+        lines
+    }
+
+    fn render_python_preview(&self, width: usize, height: usize) -> Vec<String> {
+        let mut lines = Vec::new();
+        let inner_w = width.saturating_sub(2).max(6);
+        let Some(env) = self.current_py_env() else {
+            lines.push(pad_vis(&format!(" {}Sin selección{}", fg(FG_MUTED), RESET), width));
+            while lines.len() < height {
+                lines.push(" ".repeat(width));
+            }
+            return lines;
+        };
+        lines.push(pad_vis(
+            &format!(
+                " {}\u{e73c}{} {}{}{}{}",
+                fg(ACCENT_AHEAD),
+                RESET,
+                BOLD,
+                fg(FG_PRIMARY),
+                truncate_vis(&env.name, inner_w.saturating_sub(3)),
+                RESET
+            ),
+            width,
+        ));
+        lines.push(pad_vis(
+            &format!(" {}{} · Python {}{}", fg(FG_MUTED), env.kind.badge(), env.python_version, RESET),
+            width,
+        ));
+        lines.push(format!(
+            " {}{}{}",
+            fg(BORDER_SUBTLE),
+            "─".repeat(inner_w),
+            RESET
+        ));
+        let sz = env
+            .size_bytes
+            .map(format_size)
+            .unwrap_or_else(|| "calculando…".into());
+        lines.push(pad_vis(
+            &format!(" {}Peso:   {}{}{}", fg(FG_MUTED), fg(FG_PRIMARY), sz, RESET),
+            width,
+        ));
+        lines.push(pad_vis(
+            &format!(
+                " {}Ruta:   {}{}{}",
+                fg(FG_MUTED),
+                fg(FG_PRIMARY),
+                truncate_vis(&shorten_home(&env.path), inner_w.saturating_sub(9)),
+                RESET
+            ),
+            width,
+        ));
+        if let Some(ref proj) = env.project_dir {
+            lines.push(pad_vis(
+                &format!(
+                    " {}Proy.:  {}{}{}",
+                    fg(FG_MUTED),
+                    fg(FG_PRIMARY),
+                    truncate_vis(&shorten_home(proj), inner_w.saturating_sub(9)),
+                    RESET
+                ),
+                width,
+            ));
+        }
+        lines.push(" ".repeat(width));
+        lines.push(pad_vis(
+            &format!(" {}PAQUETES{}", fg(FG_FAINT), RESET),
+            width,
+        ));
+        if let Some(pkgs) = self.py_packages_cache.get(&env.path) {
+            if pkgs.is_empty() {
+                lines.push(pad_vis(&format!(" {}(sin paquetes o sin pip){}", fg(FG_MUTED), RESET), width));
+            } else {
+                let avail = height.saturating_sub(lines.len() + 4).max(3);
+                for (name, ver) in pkgs.iter().take(avail) {
+                    let row_s = format!(
+                        " {} {}{}{}",
+                        truncate_vis(name, inner_w.saturating_sub(13)),
+                        fg(FG_FAINT),
+                        truncate_vis(ver, 11),
+                        RESET
+                    );
+                    lines.push(pad_vis(&format!(" {}{}", fg(FG_SECONDARY), row_s), width));
+                }
+                if pkgs.len() > avail {
+                    lines.push(pad_vis(
+                        &format!(" {}… y {} más{}", fg(FG_FAINT), pkgs.len() - avail, RESET),
+                        width,
+                    ));
+                }
+            }
+        } else {
+            lines.push(pad_vis(&format!(" {}Cargando paquetes…{}", fg(FG_FAINT), RESET), width));
+        }
+        while lines.len() + 3 < height {
+            lines.push(" ".repeat(width));
+        }
+        lines.push(format!(
+            " {}{}{}",
+            fg(BORDER_SUBTLE),
+            "─".repeat(inner_w),
+            RESET
+        ));
+        lines.push(pad_vis(
+            &format!(" {}Enter: Kitty · a: nuevo · i: pip{}", fg(FG_MUTED), RESET),
+            width,
+        ));
+        lines.push(pad_vis(
+            &format!(" {}x: borrar · c: cachés · r: ref.{}", fg(FG_MUTED), RESET),
+            width,
+        ));
+        while lines.len() < height {
+            lines.push(" ".repeat(width));
+        }
+        lines.truncate(height);
+        lines
+    }
+
     fn render_preview_pane(
         &mut self,
         width: usize,
@@ -3769,7 +5190,11 @@ impl SequoiaFinder {
             format!(" {}{}{}{}", fg(FG_MUTED), count_lbl, RESET, bg(BG_HEADER))
         };
 
-        let hints = if total_w < 68 {
+        let hints = if self.active_space == ActiveSpace::Drive {
+            "Enter:abrir  d:bajar  x:papelera  o:web  n:NotebookLM  r:refrescar  q:salir"
+        } else if self.active_space == ActiveSpace::PythonEnvs {
+            "Enter:Kitty  a:nuevo  i:instalar  x:borrar  c:cachés  r:refrescar  q:salir"
+        } else if total_w < 68 {
             "a A P l ? q"
         } else if total_w < 96 {
             "a:menú  A:AirDrop  P:push  l:tex  ?:ayuda  q:salir"
@@ -4040,6 +5465,92 @@ impl SequoiaFinder {
                     ));
                 }
             }
+            ModalKind::DriveTrashConfirm => {
+                body.push(format!(
+                    "{}¿Enviar a la Papelera de Google Drive? (recuperable 30 días){}",
+                    fg(FG_PRIMARY),
+                    RESET
+                ));
+                body.push(format!(
+                    "{}{}{}{}",
+                    BOLD,
+                    fg(ACCENT_ERR),
+                    truncate_vis(&m.input_text, inner_w),
+                    RESET
+                ));
+                body.push(String::new());
+                body.push(format!(
+                    "{}Enter / y: confirmar · Esc / n: cancelar{}",
+                    fg(FG_MUTED),
+                    RESET
+                ));
+            }
+            ModalKind::PyRemoveConfirm => {
+                body.push(format!(
+                    "{}¿Eliminar entorno Python?{}",
+                    fg(FG_PRIMARY),
+                    RESET
+                ));
+                body.push(format!(
+                    "{}{}{}{}",
+                    BOLD,
+                    fg(ACCENT_ERR),
+                    truncate_vis(&m.input_text, inner_w),
+                    RESET
+                ));
+                body.push(String::new());
+                body.push(format!(
+                    "{}Enter / y: confirmar · Esc / n: cancelar{}",
+                    fg(FG_MUTED),
+                    RESET
+                ));
+            }
+            ModalKind::PyCreate => {
+                body.push(format!(
+                    "{}Ej: 3.12 (uv .venv aquí) o conda:<nombre>:<ver>{}",
+                    fg(FG_SECONDARY),
+                    RESET
+                ));
+                let bidx = char_to_byte_idx(&m.input_text, m.cursor);
+                let inp = format!("{}▏{}", &m.input_text[..bidx], &m.input_text[bidx..]);
+                body.push(format!(
+                    "{} {}{} {}{}",
+                    bg(BG_SELECTED),
+                    fg(FG_PRIMARY),
+                    pad_vis(&inp, inner_w.saturating_sub(2)),
+                    RESET,
+                    bg(BG_MODAL)
+                ));
+                body.push(String::new());
+                body.push(format!(
+                    "{}Vacío = uv venv por defecto · Enter: crear · Esc: cancelar{}",
+                    fg(FG_MUTED),
+                    RESET
+                ));
+            }
+            ModalKind::PyInstall => {
+                body.push(format!(
+                    "{}Paquete(s) a instalar con uv pip:{}",
+                    fg(FG_SECONDARY),
+                    RESET
+                ));
+                let bidx = char_to_byte_idx(&m.input_text, m.cursor);
+                let inp = format!("{}▏{}", &m.input_text[..bidx], &m.input_text[bidx..]);
+                body.push(format!(
+                    "{} {}{} {}{}",
+                    bg(BG_SELECTED),
+                    fg(FG_PRIMARY),
+                    pad_vis(&inp, inner_w.saturating_sub(2)),
+                    RESET,
+                    bg(BG_MODAL)
+                ));
+                body.push(String::new());
+                body.push(format!(
+                    "{}Ej: numpy sympy matplotlib · Enter: instalar · Esc: cancelar{}",
+                    fg(FG_MUTED),
+                    RESET
+                ));
+            }
             ModalKind::New | ModalKind::Rename => {
                 let lbl = if m.kind == ModalKind::New {
                     "Nombre:"
@@ -4147,14 +5658,26 @@ impl SequoiaFinder {
             Vec::new()
         };
         let center_start_col = sb_w + if sb_w > 0 { 2 } else { 1 };
-        let center_lines = if self.view_mode == "cards" {
-            self.render_cards_pane(center_w, body_h, start_row, center_start_col)
-        } else {
-            self.render_columns_pane(center_w, body_h, start_row, center_start_col)
+        let center_lines = match self.active_space {
+            ActiveSpace::Drive => self.render_drive_pane(center_w, body_h, start_row, center_start_col),
+            ActiveSpace::PythonEnvs => {
+                self.render_python_pane(center_w, body_h, start_row, center_start_col)
+            }
+            ActiveSpace::Local => {
+                if self.view_mode == "cards" {
+                    self.render_cards_pane(center_w, body_h, start_row, center_start_col)
+                } else {
+                    self.render_columns_pane(center_w, body_h, start_row, center_start_col)
+                }
+            }
         };
         let pv_start_col = center_start_col + center_w + if pv_w > 0 { 1 } else { 0 };
         let pv_lines = if pv_w > 0 {
-            self.render_preview_pane(pv_w, body_h, start_row, pv_start_col)
+            match self.active_space {
+                ActiveSpace::Drive => self.render_drive_preview(pv_w, body_h),
+                ActiveSpace::PythonEnvs => self.render_python_preview(pv_w, body_h),
+                ActiveSpace::Local => self.render_preview_pane(pv_w, body_h, start_row, pv_start_col),
+            }
         } else {
             Vec::new()
         };
@@ -4474,8 +5997,34 @@ mod tests {
             let items = build_sidebar_items();
             let found = items.iter().find(|it| it.label == "Music");
             assert!(found.is_some(), "expected Music section in sidebar");
-            assert_eq!(found.unwrap().path, music);
+            assert_eq!(found.unwrap().target, SidebarTarget::Local(music));
             assert_eq!(found.unwrap().section, "Favoritos");
         }
+    }
+
+    #[test]
+    fn test_sidebar_includes_espacios() {
+        let items = build_sidebar_items();
+        assert!(items.iter().any(|it| it.section == "Espacios" && it.label == "Drive" && it.target == SidebarTarget::Drive));
+        assert!(items.iter().any(|it| it.section == "Espacios" && it.label == "NotebookLM" && it.target == SidebarTarget::NotebookLM));
+        assert!(items.iter().any(|it| it.section == "Espacios" && it.label == "Python" && it.target == SidebarTarget::PythonEnvs));
+    }
+
+    #[test]
+    fn test_headless_render_all_spaces() {
+        let mut finder = SequoiaFinder::new(home_dir(), None, true);
+        let f_local = finder.render_frame_to_str(136, 38);
+        assert!(f_local.contains("ESPACIOS"));
+        assert!(f_local.contains("Drive"));
+        assert!(f_local.contains("NotebookLM"));
+        assert!(f_local.contains("Python"));
+
+        finder.enter_drive_space(false);
+        let f_drive = finder.render_frame_to_str(136, 38);
+        assert!(f_drive.contains("Drive"));
+
+        finder.enter_python_space(false);
+        let f_py = finder.render_frame_to_str(136, 38);
+        assert!(f_py.contains("Entornos Python"));
     }
 }

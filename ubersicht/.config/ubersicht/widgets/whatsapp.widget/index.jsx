@@ -2,7 +2,7 @@ import { React, css, run } from 'uebersicht';
 
 const { useState, useRef, useEffect } = React;
 
-export const refreshFrequency = 15000;
+export const refreshFrequency = 6000;
 
 export const command =
   'PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:$HOME/.local/bin:$PATH" "$HOME/Scripts/bin/sequoia-fetch" whatsapp --limit 6 --messages 7';

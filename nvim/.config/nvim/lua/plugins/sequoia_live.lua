@@ -923,5 +923,16 @@ return {
       send_payload({ action = "scroll", delta = -6 })
     end, { desc = "Sequoia Live: Scroll arriba" })
     vim.keymap.set("n", "<leader>mx", "<cmd>SequoiaLiveReset<cr>", { desc = "Sequoia Live: Reset worker Python" })
+
+    _G.SequoiaLiveStatus = function()
+      local panel_open = (state.kitty_win_id ~= nil)
+        or (state.nvim_win_id ~= nil and vim.api.nvim_win_is_valid(state.nvim_win_id))
+      return {
+        panel_open = panel_open,
+        inline_enabled = state.inline_enabled == true,
+        watch_enabled = state.watch_enabled == true,
+        cfg_live = state.cfg_live == true,
+      }
+    end
   end,
 }

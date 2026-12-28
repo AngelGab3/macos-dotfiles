@@ -75,6 +75,13 @@ osascript -e 'tell application id "tracesOf.Uebersicht" to refresh' >/dev/null 2
   - Start worker: `~/Scripts/widgets/actions.sh kandly-start-server`
   - Equation snip: `~/Scripts/widgets/actions.sh kandly-snip`
 - **Geometry & Physics**: `~/Documents/Geometry_and_Physics` (or trailing space variant; `~/Scripts/widgets/actions.sh open-geometry-nvim`)
+- **NotebookLM (`~/Scripts/bin/sequoia-notebook`)**:
+  - Estado y autenticación: `~/Scripts/bin/sequoia-notebook status` (si no está autenticado, pedir al usuario correr `nlm login`).
+  - Listar cuadernos: `~/Scripts/bin/sequoia-notebook list --json`
+  - Preguntar a un cuaderno (consultas de voz tipo "pregúntale a mi cuaderno de Geometría..."): `~/Scripts/bin/sequoia-notebook ask "<Cuaderno>" "<Pregunta>"`
+  - Listar fuentes: `~/Scripts/bin/sequoia-notebook sources "<Cuaderno>" --json`
+  - Añadir fuente (PDF, `.md`, URL o YouTube): `~/Scripts/bin/sequoia-notebook add-source "<Cuaderno>" "<ruta-o-url>"`
+  - Reproducir Audio Overview con `mpv`: `~/Scripts/bin/sequoia-notebook audio-play "<Cuaderno>"`
 - **Dotfiles Repo**: `~/Documents/Linux`
 - **Desktop State & Frequent Folders** (`~/Scripts/bin/sequoia-fetch`):
   - Top 5 most used / recent folders (same data as `quick-folders.widget`, combining `zoxide` + recent folders): `~/Scripts/bin/sequoia-fetch folders`
@@ -93,24 +100,36 @@ osascript -e 'tell application id "tracesOf.Uebersicht" to refresh' >/dev/null 2
 ## 6. Ada extras (Level 0)
 
 - **Rutinas en una frase**:
-  - `modo estudio` (o `activa el modo estudio`, `modo foco`, `modo concentración`): activa modo lectura, bloqueo de redes, Pomodoro, preset EQ `Studio` y música lofi.
-  - `modo descanso` (o `termina el modo estudio`): pausa el Pomodoro, desactiva bloqueo y modo lectura, detiene la música y regresa el EQ a `Standard`.
-- **Memoria persistente de Ada**: `~/Notes/ada/memoria.md`
-  - Consulta este archivo para recordar preferencias del usuario (presets EQ, música, hábitos).
-  - Cuando el usuario exprese una preferencia duradera, agrega una línea `- <texto> (YYYY-MM-DD)` bajo `## Notas`. Por voz: `recuerda que ...` / `guarda en tu memoria ...` (no `recuérdame ...`, que se trata como recordatorio).
+  - `modo estudio` (o `activa el modo estudio`, `modo foco`, `modo concentración`): activa modo lectura, bloqueo de redes, Pomodoro, aplica el preset EQ y música de estudio aprendidos de la memoria de Ada (por defecto `Studio` y lofi), y difiere notificaciones WhatsApp no-VIP (salvo urgencias).
+  - `modo descanso` (o `termina el modo estudio`): pausa el Pomodoro, desactiva bloqueo y modo lectura, detiene la música, regresa el EQ a `Standard` y anuncia el resumen de mensajes de WhatsApp diferidos durante el estudio.
+- **Memoria persistente inteligente de Ada (Fase 1 + Fase 2)**:
+  - Índice SQLite FTS5 (`~/.cache/sequoia-ada/memory.db`) sincronizado bidireccionalmente con `~/Notes/ada/memoria.md` (secciones `## Perfil`, `## Preferencias`, `## Contactos`, `## Proyectos y Hábitos`, `## Notas`) y resúmenes episódicos en `~/Notes/ada/episodios/YYYY-MM.md`.
+  - Recuperación contextual (perfil core fijo + búsqueda FTS5 por consulta y ventana AeroSpace enfocada) + puente L0↔L1 (`working_memory.json`) con detección de cambios por `mtime` y consolidación asíncrona al expirar o reiniciar sesión.
+  - Por voz: `recuerda que ...`, `guarda en perfil que ...`, `qué recuerdas sobre ...`, `qué tienes en tu memoria`, `olvida que ...` / `borra de tu memoria ...` (no `recuérdame ...`).
+  - CLI para L1/L2: `~/Scripts/bin/sequoia-ada memory <add|search|list|forget|sync|cleanup|consolidate>`.
 - **Revisión de salud del sistema**: `todo bien` / `revisa el sistema` / `diagnóstico` revisa Übersicht, servidor de Antigravity, BlackHole, presión de memoria libre y estado informativo de Kandly (`:8765`) y reproductor (`:8767`).
 - **Atajos rápidos adicionales**:
   - Workspace AeroSpace: `workspace 3`, `ve al escritorio dos`, `espacio 1`.
-  - Bluetooth: `conecta mis audífonos`, `desconecta mis moto buds`.
+  - Bluetooth: `conecta mis audífonos`, `desconecta mis moto buds` (usa `default_bt` aprendido de memoria si no se especifica dispositivo).
   - Preset EQ: `pon el ecualizador en estudio` (`Standard`, `Bass Boost`, `Vocal`, `Acoustic`, `Studio`, `Night`).
   - Apps: `abre geometría y física`, `abre el piano`.
-- **Contexto de ventana enfocada**: los turnos L1/L2 inyectan automáticamente la app, título y workspace activo de AeroSpace (salvo cuando el foco está en Ada).
-- **WhatsApp (widget en arco + avisos conversacionales de Ada)**:
-  - Widget y router en **Rust nativo**: `~/Scripts/bin/sequoia-fetch whatsapp --limit 6 --messages 7` y `~/Scripts/bin/sequoia-ada --worker` (ambos enlazan `libsqlite3` del sistema). `ada_router.py` hace `os.execv` automático hacia `sequoia-ada` para conservar los permisos TCC de `Ada.app` sin recompilar.
-  - Favoritos de aviso: `~/.config/sequoia-ada/whatsapp_favorites.json` (se edita con la estrella `★` en el popover de `whatsapp.widget` o por voz). Los avisos de Ada corren en un hilo ligero dentro de `ada_router.py --worker` y **no** se silencian durante Pomodoro ni Social Lock.
-  - Modo conversacional (`"conversational_read": true`): cuando escribe un favorito, Ada pregunta `"¿Quieres que te lo lea?"`, guarda la alerta temporal 60 s y abre el micrófono automáticamente para responder `"sí"`, `"léelo"` o `"no"` en Nivel 0.
-  - Comandos Level 0: `tengo mensajes de whatsapp`, `quién me escribió`, `qué me escribió <Nombre>`, `léelo`, `abre whatsapp con <Nombre>`, `avísame cuando me escriba <Nombre>`, `ya no me avises de <Nombre>`, `mis favoritos de whatsapp`.
-  - Requiere **Acceso total al disco** para `Übersicht.app` y `Ada.app` en Configuración del Sistema.
+- **Contexto de ventana enfocada**: los turnos L1/L2 inyectan automáticamente la app, título y workspace activo de AeroSpace (salvo cuando el foco está en Ada) junto con memoria relevante y acciones L0 recientes.
+- **WhatsApp inteligente (widget + índice 50 chats + avisos agrupados + edición de borradores)**:
+  - Widget y router en **Rust nativo**: `~/Scripts/bin/sequoia-fetch whatsapp` mantiene automáticamente un índice ligero de 50 chats (`~/.cache/sequoia-widgets/whatsapp_index.json`) con resolución de teléfonos `@lid` vía `ContactsV2.sqlite`/tablas LID y aliases.
+  - Nuevas consultas CLI para L1/L2:
+    - Hilo de un contacto: `~/Scripts/bin/sequoia-fetch whatsapp --chat "<Nombre>" --messages 15`
+    - Búsqueda en mensajes: `~/Scripts/bin/sequoia-fetch whatsapp --search "<texto>"`
+    - Actividad reciente: `~/Scripts/bin/sequoia-fetch whatsapp --since-minutes 60`
+    - Borrador seguro desde L1/L2 (con confirmación por voz obligatoria): `~/Scripts/bin/sequoia-ada wa-draft --to "<Nombre>" --message "<Texto>"`
+  - Agrupación de ráfagas (debounce 4.5 s): mensajes consecutivos del mismo contacto se agrupan y se leen completos sin truncar a un solo preview.
+  - Notificaciones conscientes del contexto: favoritos/VIP avisan siempre; contactos no-VIP durante `modo estudio`/Pomodoro se acumulan para `modo descanso`, salvo detección de urgencia (`urgente`, `emergencia`, `llámame`, `ábreme`, 3+ mensajes seguidos).
+  - Edición conversacional antes de confirmar envío: `"mejor dile <texto>"`, `"agrégale <texto>"`, `"mejor a <contacto>"`, además de `"sí"` / `"cancela"` y desambiguación interactiva cuando hay varios contactos similares.
+  - Comandos Level 0: `tengo mensajes de whatsapp`, `quién me escribió`, `qué mensajes me llegaron`, `lee los mensajes de <Nombre>`, `qué me escribió <Nombre>`, `léelo`, `abre whatsapp con <Nombre>`, `avísame cuando me escriba <Nombre>`, `ya no me avises de <Nombre>`, `mis favoritos de whatsapp`.
+- **Llamadas por teléfono, FaceTime y WhatsApp (siempre con confirmación por voz)**:
+  - Por voz: `llama a <Contacto>`, `llama a <Contacto> por teléfono`, `llama a <Contacto> por WhatsApp`, `videollamada a <Contacto> por WhatsApp`, `llama a <Contacto> por FaceTime`, `llámale`.
+  - Antes de marcar, Ada siempre pregunta confirmación y permite cambiar canal (`"mejor por whatsapp"`, `"con video"`, `"cancela"`).
+  - Usa `tel://` (Continuity), `facetime-audio://`, `facetime://` o automatización segura por Accesibilidad en WhatsApp Desktop (`actions.sh call-whatsapp`, con respaldo seguro si no localiza el botón de llamada).
+  - CLI para L1/L2: `~/Scripts/bin/sequoia-ada call-draft --to "<Nombre>" [--channel auto|phone|whatsapp|facetime|facetime_audio] [--video]`.
 
 ## 7. Safety Guardrails
 

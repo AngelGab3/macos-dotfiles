@@ -40,6 +40,8 @@ alias ayuda="$HOME/Scripts/bin/sequoia-comandos"
 alias ag="agy"
 alias ai="agy"
 alias finder="f"
+alias nb="$HOME/Scripts/bin/sequoia-notebook"
+alias notebook="$HOME/Scripts/bin/sequoia-notebook"
 
 # Sequoia Finder TUI (cambia el directorio de la terminal al salir)
 f() {

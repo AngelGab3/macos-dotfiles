@@ -1098,6 +1098,75 @@ final class AdaSpeechEngine: NSObject {
 
 // MARK: - Router Process Bridge (ada_router.py)
 
+struct AdaContactCandidateCard {
+    let index: Int
+    let name: String
+    let subtitle: String
+    let avatarPath: String
+    let avatarData: String
+    let initials: String
+
+    static func fromJSON(_ dict: [String: Any]) -> AdaContactCandidateCard? {
+        let name = (dict["name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !name.isEmpty else { return nil }
+        return AdaContactCandidateCard(
+            index: (dict["index"] as? Int) ?? 1,
+            name: name,
+            subtitle: (dict["subtitle"] as? String) ?? "",
+            avatarPath: (dict["avatar_path"] as? String) ?? "",
+            avatarData: (dict["avatar_data"] as? String) ?? "",
+            initials: (dict["initials"] as? String) ?? "?"
+        )
+    }
+}
+
+struct AdaContactCard {
+    let kind: String          // "message" | "call" | "disambig"
+    let channel: String       // "WhatsApp", "WhatsApp Voz", "WhatsApp Video", "FaceTime", "Teléfono"
+    let name: String
+    let subtitle: String      // formatted phone
+    let preview: String       // message text preview
+    let avatarPath: String
+    let avatarData: String
+    let initials: String
+    let confirmable: Bool
+    let candidates: [AdaContactCandidateCard]
+
+    static func fromJSON(_ raw: Any?) -> AdaContactCard? {
+        guard let dict = raw as? [String: Any] else { return nil }
+        let kind = (dict["kind"] as? String) ?? ""
+        let name = (dict["name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !kind.isEmpty, !name.isEmpty else { return nil }
+        let rawCands = (dict["candidates"] as? [[String: Any]]) ?? []
+        let cands = rawCands.compactMap { AdaContactCandidateCard.fromJSON($0) }
+        return AdaContactCard(
+            kind: kind,
+            channel: (dict["channel"] as? String) ?? "WhatsApp",
+            name: name,
+            subtitle: (dict["subtitle"] as? String) ?? "",
+            preview: (dict["preview"] as? String) ?? "",
+            avatarPath: (dict["avatar_path"] as? String) ?? "",
+            avatarData: (dict["avatar_data"] as? String) ?? "",
+            initials: (dict["initials"] as? String) ?? "?",
+            confirmable: (dict["confirmable"] as? Bool) ?? false,
+            candidates: cands
+        )
+    }
+}
+
+private func loadContactImage(path: String, dataURI: String) -> NSImage? {
+    if !path.isEmpty, FileManager.default.isReadableFile(atPath: path), let img = NSImage(contentsOfFile: path) {
+        return img
+    }
+    if let range = dataURI.range(of: "base64,") {
+        let b64 = String(dataURI[range.upperBound...])
+        if let data = Data(base64Encoded: b64, options: .ignoreUnknownCharacters), let img = NSImage(data: data) {
+            return img
+        }
+    }
+    return nil
+}
+
 struct AdaRouterResponse {
     let ok: Bool
     let tier: Int
@@ -1106,6 +1175,27 @@ struct AdaRouterResponse {
     let spokenText: String
     let elapsedSeconds: Double
     let conversationID: String?
+    let contactCard: AdaContactCard?
+
+    init(
+        ok: Bool,
+        tier: Int,
+        model: String,
+        displayText: String,
+        spokenText: String,
+        elapsedSeconds: Double,
+        conversationID: String?,
+        contactCard: AdaContactCard? = nil
+    ) {
+        self.ok = ok
+        self.tier = tier
+        self.model = model
+        self.displayText = displayText
+        self.spokenText = spokenText
+        self.elapsedSeconds = elapsedSeconds
+        self.conversationID = conversationID
+        self.contactCard = contactCard
+    }
 }
 
 final class AdaRouterClient {
@@ -1315,7 +1405,8 @@ final class AdaRouterClient {
                     displayText: (obj["display_text"] as? String) ?? "Listo.",
                     spokenText: (obj["spoken_text"] as? String) ?? "",
                     elapsedSeconds: (obj["elapsed_seconds"] as? Double) ?? 0.0,
-                    conversationID: obj["conversation_id"] as? String
+                    conversationID: obj["conversation_id"] as? String,
+                    contactCard: AdaContactCard.fromJSON(obj["contact_card"])
                 )
                 eventsToDispatch.append(("result", rid, "", parsed))
                 reqCallbacks = (activeOnDelta, activeOnStatus, activeCompletion)
@@ -1582,6 +1673,287 @@ final class WaveformView: NSView {
     }
 }
 
+// MARK: - Contact Verification Card (Call / Message / Disambiguation)
+
+final class AdaContactCardView: NSView {
+    var onAction: ((String) -> Void)?
+    private(set) var preferredHeight: CGFloat = 0
+    private var card: AdaContactCard?
+    private var currentTheme = AdaTheme.load()
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layer?.cornerRadius = 12
+        layer?.masksToBounds = true
+        layer?.borderWidth = 0.75
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) not supported")
+    }
+
+    func applyTheme(_ theme: AdaTheme) {
+        currentTheme = theme
+        if let c = card {
+            configure(with: c, theme: theme)
+        }
+    }
+
+    func configure(with newCard: AdaContactCard?, theme: AdaTheme) {
+        currentTheme = theme
+        card = newCard
+        subviews.forEach { $0.removeFromSuperview() }
+
+        guard let c = newCard else {
+            preferredHeight = 0
+            isHidden = true
+            return
+        }
+
+        isHidden = false
+        layer?.backgroundColor = (theme.isDark
+            ? NSColor.white.withAlphaComponent(0.065)
+            : theme.fg.withAlphaComponent(0.055)).cgColor
+        layer?.borderColor = (theme.isDark
+            ? NSColor.white.withAlphaComponent(0.13)
+            : theme.fg.withAlphaComponent(0.12)).cgColor
+
+        if c.kind == "disambig", !c.candidates.isEmpty {
+            let shown = Array(c.candidates.prefix(4))
+            preferredHeight = min(178, 28 + CGFloat(shown.count) * 38)
+            rebuildDisambigLayout(card: c, candidates: shown, theme: theme)
+        } else {
+            preferredHeight = c.preview.isEmpty ? 64 : 84
+            rebuildSingleLayout(card: c, theme: theme)
+        }
+    }
+
+    override func layout() {
+        super.layout()
+        guard let c = card else { return }
+        subviews.forEach { $0.removeFromSuperview() }
+        if c.kind == "disambig", !c.candidates.isEmpty {
+            rebuildDisambigLayout(card: c, candidates: Array(c.candidates.prefix(4)), theme: currentTheme)
+        } else {
+            rebuildSingleLayout(card: c, theme: currentTheme)
+        }
+    }
+
+    private func makeAvatarView(size: CGFloat, path: String, dataURI: String, initials: String, theme: AdaTheme) -> NSView {
+        let box = NSView(frame: NSRect(x: 0, y: 0, width: size, height: size))
+        box.wantsLayer = true
+        box.layer?.cornerRadius = size / 2
+        box.layer?.masksToBounds = true
+        box.layer?.borderWidth = 1.0
+        box.layer?.borderColor = (theme.isDark
+            ? NSColor.white.withAlphaComponent(0.20)
+            : theme.fg.withAlphaComponent(0.15)).cgColor
+
+        if let img = loadContactImage(path: path, dataURI: dataURI) {
+            let iv = NSImageView(frame: box.bounds)
+            iv.image = img
+            iv.imageScaling = .scaleProportionallyUpOrDown
+            iv.imageAlignment = .alignCenter
+            iv.wantsLayer = true
+            iv.layer?.contentsGravity = .resizeAspectFill
+            box.addSubview(iv)
+        } else {
+            box.layer?.backgroundColor = theme.liveDot.withAlphaComponent(theme.isDark ? 0.22 : 0.16).cgColor
+            let lbl = NSTextField(labelWithString: initials)
+            lbl.alignment = .center
+            lbl.font = NSFont.systemFont(ofSize: size >= 40 ? 15 : 11, weight: .bold)
+            lbl.textColor = theme.fg.withAlphaComponent(0.92)
+            let lh: CGFloat = size >= 40 ? 20 : 14
+            lbl.frame = NSRect(x: 0, y: (size - lh) / 2, width: size, height: lh)
+            box.addSubview(lbl)
+        }
+        return box
+    }
+
+    private func channelColors(for channel: String, theme: AdaTheme) -> (bg: NSColor, fg: NSColor, border: NSColor) {
+        let low = channel.lowercased()
+        if low.contains("whatsapp") {
+            let green = AdaTheme.colorFromHex(theme.isDark ? "#34d399" : "#059669", fallback: theme.liveDot)
+            return (green.withAlphaComponent(0.16), green, green.withAlphaComponent(0.38))
+        }
+        let blue = AdaTheme.colorFromHex(theme.isDark ? "#60a5fa" : "#2563eb", fallback: theme.accent)
+        return (blue.withAlphaComponent(0.16), blue, blue.withAlphaComponent(0.38))
+    }
+
+    private func makePillBadge(text: String, theme: AdaTheme) -> NSView {
+        let colors = channelColors(for: text, theme: theme)
+        let font = NSFont.systemFont(ofSize: 9.5, weight: .semibold)
+        let tw = ceil((text as NSString).size(withAttributes: [.font: font]).width)
+        let w = tw + 12
+        let h: CGFloat = 17
+        let wrap = NSView(frame: NSRect(x: 0, y: 0, width: w, height: h))
+        wrap.wantsLayer = true
+        wrap.layer?.cornerRadius = h / 2
+        wrap.layer?.backgroundColor = colors.bg.cgColor
+        wrap.layer?.borderWidth = 0.75
+        wrap.layer?.borderColor = colors.border.cgColor
+        let lbl = NSTextField(labelWithString: text)
+        lbl.font = font
+        lbl.textColor = colors.fg
+        lbl.alignment = .center
+        lbl.frame = NSRect(x: 0, y: 2, width: w, height: 13)
+        wrap.addSubview(lbl)
+        return wrap
+    }
+
+    private func makeActionButton(title: String, primary: Bool, tag: Int, action: Selector, frame: NSRect, theme: AdaTheme) -> NSButton {
+        let btn = NSButton(frame: frame)
+        btn.title = title
+        btn.tag = tag
+        btn.isBordered = false
+        btn.wantsLayer = true
+        btn.layer?.cornerRadius = 7
+        btn.layer?.borderWidth = 0.75
+        btn.target = self
+        btn.action = action
+        let font = NSFont.systemFont(ofSize: 10.5, weight: primary ? .semibold : .medium)
+        if primary {
+            let green = AdaTheme.colorFromHex(theme.isDark ? "#34d399" : "#059669", fallback: theme.liveDot)
+            btn.layer?.backgroundColor = green.withAlphaComponent(theme.isDark ? 0.22 : 0.16).cgColor
+            btn.layer?.borderColor = green.withAlphaComponent(0.50).cgColor
+            btn.attributedTitle = NSAttributedString(string: title, attributes: [.foregroundColor: green, .font: font])
+        } else {
+            btn.layer?.backgroundColor = (theme.isDark ? NSColor.white.withAlphaComponent(0.08) : theme.fg.withAlphaComponent(0.07)).cgColor
+            btn.layer?.borderColor = (theme.isDark ? NSColor.white.withAlphaComponent(0.14) : theme.fg.withAlphaComponent(0.12)).cgColor
+            btn.attributedTitle = NSAttributedString(string: title, attributes: [.foregroundColor: theme.fg.withAlphaComponent(0.84), .font: font])
+        }
+        return btn
+    }
+
+    private func rebuildSingleLayout(card c: AdaContactCard, theme: AdaTheme) {
+        let w = bounds.width > 0 ? bounds.width : 504
+        let h = bounds.height > 0 ? bounds.height : preferredHeight
+
+        let avSize: CGFloat = 44
+        let av = makeAvatarView(size: avSize, path: c.avatarPath, dataURI: c.avatarData, initials: c.initials, theme: theme)
+        av.frame.origin = NSPoint(x: 12, y: (h - avSize) / 2)
+        addSubview(av)
+
+        let btnW: CGFloat = 74
+        let rightReserve: CGFloat = c.confirmable ? (btnW + 24) : 14
+        let textX: CGFloat = 68
+        let textMaxW = max(120, w - textX - rightReserve)
+
+        let badge = makePillBadge(text: c.channel, theme: theme)
+        let nameFont = NSFont.systemFont(ofSize: 13.5, weight: .semibold)
+        let nameMaxW = max(60, textMaxW - badge.frame.width - 8)
+        let rawNameW = ceil((c.name as NSString).size(withAttributes: [.font: nameFont]).width) + 2
+        let actualNameW = min(nameMaxW, rawNameW)
+
+        let hasSubtitle = !c.subtitle.isEmpty
+        let hasPreview = !c.preview.isEmpty
+        let nameY: CGFloat
+        if hasPreview {
+            nameY = h - 25
+        } else if hasSubtitle {
+            nameY = h - 29
+        } else {
+            nameY = (h - 19) / 2
+        }
+
+        let nameLbl = NSTextField(labelWithString: c.name)
+        nameLbl.font = nameFont
+        nameLbl.textColor = theme.fg.withAlphaComponent(0.96)
+        nameLbl.lineBreakMode = .byTruncatingTail
+        nameLbl.frame = NSRect(x: textX, y: nameY, width: actualNameW, height: 19)
+        addSubview(nameLbl)
+
+        badge.frame.origin = NSPoint(x: textX + actualNameW + 7, y: nameY + 1)
+        addSubview(badge)
+
+        if hasSubtitle {
+            let subLbl = NSTextField(labelWithString: c.subtitle)
+            subLbl.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+            subLbl.textColor = theme.muted
+            subLbl.lineBreakMode = .byTruncatingTail
+            subLbl.frame = NSRect(x: textX, y: nameY - 16, width: textMaxW, height: 14)
+            addSubview(subLbl)
+        }
+
+        if hasPreview {
+            let prevLbl = NSTextField(wrappingLabelWithString: "“\(c.preview)”")
+            prevLbl.font = NSFont.systemFont(ofSize: 11.5, weight: .regular)
+            prevLbl.textColor = theme.fg.withAlphaComponent(theme.isDark ? 0.84 : 0.88)
+            prevLbl.maximumNumberOfLines = 2
+            prevLbl.lineBreakMode = .byTruncatingTail
+            let prevTop = hasSubtitle ? (nameY - 19) : (nameY - 4)
+            let prevH = max(16, prevTop - 6)
+            prevLbl.frame = NSRect(x: textX, y: 6, width: textMaxW, height: prevH)
+            addSubview(prevLbl)
+        }
+
+        if c.confirmable {
+            let bx = w - btnW - 12
+            let cy = h / 2
+            let confirmBtn = makeActionButton(title: "Confirmar", primary: true, tag: 0, action: #selector(confirmTapped), frame: NSRect(x: bx, y: cy + 3, width: btnW, height: 22), theme: theme)
+            let cancelBtn = makeActionButton(title: "Cancelar", primary: false, tag: 0, action: #selector(cancelTapped), frame: NSRect(x: bx, y: cy - 25, width: btnW, height: 22), theme: theme)
+            addSubview(confirmBtn)
+            addSubview(cancelBtn)
+        }
+    }
+
+    private func rebuildDisambigLayout(card c: AdaContactCard, candidates: [AdaContactCandidateCard], theme: AdaTheme) {
+        let w = bounds.width > 0 ? bounds.width : 504
+        let h = bounds.height > 0 ? bounds.height : preferredHeight
+
+        let headerLbl = NSTextField(labelWithString: c.name)
+        headerLbl.font = NSFont.systemFont(ofSize: 11.5, weight: .semibold)
+        headerLbl.textColor = theme.muted
+        headerLbl.frame = NSRect(x: 12, y: h - 22, width: 180, height: 15)
+        addSubview(headerLbl)
+
+        let badge = makePillBadge(text: c.channel, theme: theme)
+        badge.frame.origin = NSPoint(x: w - badge.frame.width - 12, y: h - 23)
+        addSubview(badge)
+
+        var rowY = h - 26 - 34
+        for cand in candidates {
+            let av = makeAvatarView(size: 28, path: cand.avatarPath, dataURI: cand.avatarData, initials: cand.initials, theme: theme)
+            av.frame.origin = NSPoint(x: 12, y: rowY + 3)
+            addSubview(av)
+
+            let title = "#\(cand.index)  \(cand.name)"
+            let tLbl = NSTextField(labelWithString: title)
+            tLbl.font = NSFont.systemFont(ofSize: 12.5, weight: .medium)
+            tLbl.textColor = theme.fg.withAlphaComponent(0.95)
+            tLbl.lineBreakMode = .byTruncatingTail
+            tLbl.frame = NSRect(x: 48, y: cand.subtitle.isEmpty ? rowY + 9 : rowY + 15, width: max(100, w - 134), height: 16)
+            addSubview(tLbl)
+
+            if !cand.subtitle.isEmpty {
+                let sLbl = NSTextField(labelWithString: cand.subtitle)
+                sLbl.font = NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .regular)
+                sLbl.textColor = theme.muted
+                sLbl.frame = NSRect(x: 48, y: rowY + 2, width: max(100, w - 134), height: 13)
+                addSubview(sLbl)
+            }
+
+            let pickBtn = makeActionButton(title: "Elegir", primary: true, tag: cand.index, action: #selector(candidateTapped(_:)), frame: NSRect(x: w - 76, y: rowY + 6, width: 64, height: 22), theme: theme)
+            addSubview(pickBtn)
+
+            rowY -= 38
+        }
+    }
+
+    @objc private func confirmTapped() {
+        onAction?("sí")
+    }
+
+    @objc private func cancelTapped() {
+        onAction?("cancela")
+    }
+
+    @objc private func candidateTapped(_ sender: NSButton) {
+        onAction?("el \(sender.tag)")
+    }
+}
+
 // MARK: - Main Overlay & Menu Bar Application Controller
 
 final class AdaAppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFieldDelegate {
@@ -1597,6 +1969,7 @@ final class AdaAppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
     private let wakeButton = NSButton(title: "Ada", target: nil, action: nil)
 
     private let divider = NSView()
+    private let contactCardView = AdaContactCardView()
     private let scrollView = NSScrollView()
     private let responseTextView = NSTextView()
     private let metaLabel = NSTextField(labelWithString: "")
@@ -1638,6 +2011,7 @@ final class AdaAppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
     private var notifiedDictationDisabled = false
     private var isProgrammaticTextUpdate = false
     private var currentResponseText = ""
+    private var currentContactCard: AdaContactCard?
     private var hasResponse = false
 
     private let startInBackground: Bool
@@ -1791,6 +2165,12 @@ final class AdaAppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         divider.isHidden = true
         vfx.addSubview(divider)
 
+        contactCardView.isHidden = true
+        contactCardView.onAction = { [weak self] cmd in
+            self?.dispatchToRouter(query: cmd, forceDeep: false, escalate: false, newSession: false)
+        }
+        vfx.addSubview(contactCardView)
+
         scrollView.hasVerticalScroller = false
         scrollView.scrollerStyle = .overlay
         scrollView.autohidesScrollers = true
@@ -1889,6 +2269,7 @@ final class AdaAppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         )
 
         divider.layer?.backgroundColor = theme.fg.withAlphaComponent(theme.isDark ? 0.09 : 0.10).cgColor
+        contactCardView.applyTheme(theme)
         responseTextView.textColor = theme.fg.withAlphaComponent(theme.isDark ? 0.94 : 1.0)
         metaLabel.textColor = theme.muted
 
@@ -2011,7 +2392,17 @@ final class AdaAppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         if showDrawer {
             let footerH: CGFloat = 32
             divider.frame = NSRect(x: 14, y: topY, width: pillWidth - 28, height: 1)
-            let scrollH = max(30, topY - footerH - 10)
+            let cardH = contactCardView.preferredHeight
+            let scrollTopY: CGFloat
+            if cardH > 0 {
+                contactCardView.isHidden = false
+                contactCardView.frame = NSRect(x: 14, y: topY - cardH - 8, width: pillWidth - 28, height: cardH)
+                scrollTopY = topY - cardH - 14
+            } else {
+                contactCardView.isHidden = true
+                scrollTopY = topY - 6
+            }
+            let scrollH = max(30, scrollTopY - footerH - 4)
             scrollView.frame = NSRect(x: 12, y: footerH + 4, width: pillWidth - 24, height: scrollH)
             let contentSize = scrollView.contentSize
             responseTextView.minSize = NSSize(width: 0, height: contentSize.height)
@@ -2044,6 +2435,7 @@ final class AdaAppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
             }
             metaLabel.frame = NSRect(x: 16, y: 9, width: max(80, rx - 22), height: 16)
         } else {
+            contactCardView.isHidden = true
             for b in [escalateButton, muteSpeakButton, copyButton, resetButton, settingsButton] {
                 b.isHidden = true
             }
@@ -2060,7 +2452,9 @@ final class AdaAppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
             options: [.usesLineFragmentOrigin, .usesFontLeading]
         )
         let textH = min(220, max(44, ceil(box.height) + 22))
-        return baseHeight + textH + 40
+        let cardH = contactCardView.preferredHeight
+        let cardExtra: CGFloat = cardH > 0 ? (cardH + 10) : 0
+        return baseHeight + cardExtra + textH + 40
     }
 
     // MARK: - Menu Bar
@@ -2452,6 +2846,8 @@ final class AdaAppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
 
         isThinking = true
         showPrivacyButton = false
+        currentContactCard = nil
+        contactCardView.configure(with: nil, theme: theme)
         clearTextFieldSelection()
         waveform.state = .thinking
         let thinkingMsg = (forceDeep || escalate)
@@ -2478,6 +2874,8 @@ final class AdaAppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
                 self.isThinking = false
                 self.deepArmed = false
                 self.hasResponse = !isPureReset && resp.ok
+                self.currentContactCard = isPureReset ? nil : resp.contactCard
+                self.contactCardView.configure(with: self.currentContactCard, theme: self.theme)
 
                 let tierTag: String
                 switch resp.tier {
@@ -2811,6 +3209,8 @@ final class AdaAppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
     @objc private func resetSessionAction() {
         hasResponse = false
         currentResponseText = ""
+        currentContactCard = nil
+        contactCardView.configure(with: nil, theme: theme)
         setInputText("")
         dispatchToRouter(query: "", forceDeep: false, escalate: false, newSession: true)
     }

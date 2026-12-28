@@ -344,8 +344,35 @@ _WA_LAST_FROM_RAW_RE = re.compile(
     r"^(?:"
     r"qu[eé]\s+me\s+escribi[oó]\s+(.+?)(?:\s+(?:en|por)\s+whatsapp)?|"
     r"[uú]ltimo\s+mensaje\s+de\s+(.+?)(?:\s+(?:en|por)\s+whatsapp)?|"
+    r"l[eé]e(?:me)?\s+(?:el\s+mensaje|los\s+mensajes|lo\s+que\s+(?:me\s+)?escribi[oó])\s+de\s+(.+?)(?:\s+(?:en|por)\s+whatsapp)?|"
+    r"l[eé]eme\s+lo\s+que\s+(?:me\s+)?escribi[oó]\s+(.+?)(?:\s+(?:en|por)\s+whatsapp)?|"
+    r"qu[eé]\s+dice\s+(?:el\s+mensaje\s+de\s+)?(.+?)\s+(?:en|por)\s+whatsapp|"
     r"qu[eé]\s+dijo\s+(.+?)\s+(?:en|por)\s+whatsapp"
     r")$",
+    re.IGNORECASE,
+)
+
+_WA_SEND_RAW_RES = [
+    re.compile(
+        r"^(?:m[aá]ndale|manda|env[ií]ale|env[ií]a)\s+(?:un\s+)?(?:mensaje(?:\s+(?:de|por)\s+whatsapp)?|whatsapp)\s+a\s+(.+?)\s*(?:diciendo(?:\s+que)?|que\s+diga|:)\s*(.+)$",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"^(?:dile|escr[ií]bele)\s+a\s+(.+?)\s+(?:por|en)\s+whatsapp\s+(?:que|diciendo(?:\s+que)?|:)\s*(.+)$",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"^escr[ií]bele\s+a\s+(.+?)\s+(?:diciendo(?:\s+que)?|que\s+diga|:)\s*(.+)$",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"^(?:resp[oó]ndele|cont[eé]stale)\s+a\s+(.+?)\s+(?:por\s+whatsapp\s+)?(?:que|diciendo(?:\s+que)?|:)\s*(.+)$",
+        re.IGNORECASE,
+    ),
+]
+
+_WA_REPLY_LAST_RAW_RE = re.compile(
+    r"^(?:resp[oó]ndele|cont[eé]stale)\s+(?:por\s+whatsapp\s+)?(?:que|diciendo(?:\s+que)?|:)\s*(.+)$",
     re.IGNORECASE,
 )
 
@@ -776,6 +803,19 @@ def match_level0(text: str) -> LocalIntent | None:
         contact = next((g for g in m_wa_last.groups() if g), "").strip(" \t\r\n.,;:")
         if contact and len(contact.split()) <= 6:
             return LocalIntent("wa_last_from", {"name": contact})
+
+    for _sre in _WA_SEND_RAW_RES:
+        m_ws = _sre.match(raw_trimmed)
+        if m_ws:
+            contact = m_ws.group(1).strip(" \t\r\n.,;:")
+            msg = m_ws.group(2).strip()
+            if contact and len(contact.split()) <= 6 and msg:
+                return LocalIntent("wa_send_draft", {"name": contact, "message": msg})
+    m_wrl = _WA_REPLY_LAST_RAW_RE.match(raw_trimmed)
+    if m_wrl:
+        msg = m_wrl.group(1).strip()
+        if msg:
+            return LocalIntent("wa_reply_last", {"message": msg})
 
     # 0b. One-phrase routines ("modo estudio", "modo descanso")
     if re.match(

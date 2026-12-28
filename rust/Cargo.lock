@@ -740,6 +740,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "sequoia-notebook"
+version = "1.0.0"
+dependencies = [
+ "chrono",
+ "libc",
+ "sequoia-core",
+ "serde",
+ "serde_json",
+ "signal-hook",
+ "unicode-width",
+]
+
+[[package]]
 name = "sequoia-pomo"
 version = "1.0.0"
 dependencies = [
