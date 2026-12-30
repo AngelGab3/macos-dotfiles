@@ -144,7 +144,7 @@ fn default_true() -> bool {
     true
 }
 fn default_gh_poll_secs() -> u64 {
-    60
+    30
 }
 fn default_call_channel() -> String {
     "whatsapp".to_string()

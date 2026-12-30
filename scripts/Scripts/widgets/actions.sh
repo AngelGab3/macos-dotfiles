@@ -135,7 +135,11 @@ case "$CMD" in
         TODAY=$(date +%Y-%m-%d)
         FILE="$DIR/$TODAY.md"
         if [ ! -f "$FILE" ]; then
-            cat > "$FILE" <<EOF
+            TPL="$HOME/Notes/templates/diario.md"
+            if [ -f "$TPL" ]; then
+                sed "s/{{date}}/$TODAY/g" "$TPL" > "$FILE"
+            else
+                cat > "$FILE" <<EOF
 # $TODAY
 
 ## Tareas
@@ -144,6 +148,7 @@ case "$CMD" in
 ## Notas rápidas
 - 
 EOF
+            fi
         fi
         "$HOME/Scripts/kitty_win.sh" /bin/zsh -ilc "nvim '$FILE'"
         ;;

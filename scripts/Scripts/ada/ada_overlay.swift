@@ -2822,6 +2822,167 @@ final class AdaContactCardView: NSView {
     }
 }
 
+// MARK: - Clickable Sequoia Liquid Glass Toast Banner
+
+final class AdaToastPanel: NSPanel {
+    override var canBecomeKey: Bool { false }
+    override var canBecomeMain: Bool { false }
+}
+
+final class AdaToastClickView: NSView {
+    var onClick: (() -> Void)?
+    override func mouseDown(with event: NSEvent) {
+        onClick?()
+    }
+}
+
+final class AdaToastManager {
+    private var panel: AdaToastPanel?
+    private var dismissWorkItem: DispatchWorkItem?
+    private var activeURL: URL?
+
+    func show(title: String, subtitle: String, body: String, urlString: String?) {
+        dismissWorkItem?.cancel()
+        dismissWorkItem = nil
+        panel?.orderOut(nil)
+        panel = nil
+
+        if let raw = urlString, !raw.isEmpty, let u = URL(string: raw) {
+            activeURL = u
+        } else {
+            activeURL = nil
+        }
+
+        let w: CGFloat = 348
+        let h: CGFloat = 78
+        let screen = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let frame = NSRect(x: screen.maxX - w - 16, y: screen.maxY - h - 14, width: w, height: h)
+
+        let p = AdaToastPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        p.level = .floating
+        p.isOpaque = false
+        p.backgroundColor = .clear
+        p.hasShadow = true
+        p.hidesOnDeactivate = false
+        p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+
+        let theme = AdaTheme.load()
+        p.appearance = NSAppearance(named: theme.isDark ? .darkAqua : .aqua)
+
+        let vfx = NSVisualEffectView(frame: NSRect(origin: .zero, size: frame.size))
+        vfx.material = theme.isDark ? .hudWindow : .popover
+        vfx.blendingMode = .behindWindow
+        vfx.state = .active
+        vfx.wantsLayer = true
+        vfx.layer?.cornerRadius = 16
+        vfx.layer?.masksToBounds = true
+        vfx.layer?.borderWidth = 1.0
+        vfx.layer?.borderColor = theme.liveDot.withAlphaComponent(0.42).cgColor
+
+        let tint = NSView(frame: vfx.bounds)
+        tint.wantsLayer = true
+        tint.layer?.backgroundColor = (theme.isDark ? theme.bg.withAlphaComponent(0.76) : NSColor.white.withAlphaComponent(0.84)).cgColor
+        vfx.addSubview(tint)
+
+        let clickLayer = AdaToastClickView(frame: vfx.bounds)
+        clickLayer.onClick = { [weak self] in
+            if let u = self?.activeURL {
+                NSWorkspace.shared.open(u)
+            }
+            self?.dismiss()
+        }
+        vfx.addSubview(clickLayer)
+
+        let dot = NSView(frame: NSRect(x: 14, y: h - 22, width: 7, height: 7))
+        dot.wantsLayer = true
+        dot.layer?.cornerRadius = 3.5
+        dot.layer?.backgroundColor = theme.liveDot.cgColor
+        clickLayer.addSubview(dot)
+
+        let titleLbl = NSTextField(labelWithString: title)
+        titleLbl.font = NSFont.systemFont(ofSize: 12.5, weight: .semibold)
+        titleLbl.textColor = theme.fg
+        titleLbl.lineBreakMode = .byTruncatingTail
+        titleLbl.frame = NSRect(x: 27, y: h - 27, width: w - 98, height: 17)
+        clickLayer.addSubview(titleLbl)
+
+        if !subtitle.isEmpty {
+            let subLbl = NSTextField(labelWithString: subtitle)
+            subLbl.font = NSFont.systemFont(ofSize: 10.5, weight: .medium)
+            subLbl.textColor = theme.liveDot.withAlphaComponent(0.92)
+            subLbl.lineBreakMode = .byTruncatingTail
+            subLbl.frame = NSRect(x: 27, y: h - 42, width: w - 80, height: 14)
+            clickLayer.addSubview(subLbl)
+        }
+
+        let bodyLbl = NSTextField(wrappingLabelWithString: body)
+        bodyLbl.font = NSFont.systemFont(ofSize: 11.5, weight: .regular)
+        bodyLbl.textColor = theme.fg.withAlphaComponent(0.86)
+        bodyLbl.maximumNumberOfLines = 2
+        bodyLbl.lineBreakMode = .byTruncatingTail
+        let bodyY: CGFloat = subtitle.isEmpty ? 12 : 8
+        let bodyH: CGFloat = subtitle.isEmpty ? 38 : 28
+        bodyLbl.frame = NSRect(x: 27, y: bodyY, width: w - 42, height: bodyH)
+        clickLayer.addSubview(bodyLbl)
+
+        if activeURL != nil {
+            let openLbl = NSTextField(labelWithString: "Abrir ↗")
+            openLbl.font = NSFont.systemFont(ofSize: 10, weight: .semibold)
+            openLbl.textColor = theme.muted
+            openLbl.alignment = .right
+            openLbl.frame = NSRect(x: w - 76, y: h - 25, width: 46, height: 14)
+            clickLayer.addSubview(openLbl)
+        }
+
+        let closeBtn = NSButton(title: "×", target: self, action: #selector(closeTapped))
+        closeBtn.isBordered = false
+        closeBtn.font = NSFont.systemFont(ofSize: 14, weight: .medium)
+        closeBtn.contentTintColor = theme.muted
+        closeBtn.frame = NSRect(x: w - 26, y: h - 28, width: 20, height: 20)
+        vfx.addSubview(closeBtn)
+
+        p.contentView = vfx
+        p.alphaValue = 0.0
+        p.orderFrontRegardless()
+        self.panel = p
+
+        if let snd = NSSound(named: NSSound.Name("Glass")) {
+            snd.volume = 0.22
+            snd.play()
+        }
+
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = 0.20
+            ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            p.animator().alphaValue = 1.0
+        }
+
+        let item = DispatchWorkItem { [weak self] in
+            self?.dismiss()
+        }
+        dismissWorkItem = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6.5, execute: item)
+    }
+
+    @objc private func closeTapped() {
+        dismiss()
+    }
+
+    func dismiss() {
+        dismissWorkItem?.cancel()
+        dismissWorkItem = nil
+        guard let p = panel else { return }
+        panel = nil
+        NSAnimationContext.runAnimationGroup({ ctx in
+            ctx.duration = 0.18
+            ctx.timingFunction = CAMediaTimingFunction(name: .easeIn)
+            p.animator().alphaValue = 0.0
+        }, completionHandler: {
+            p.orderOut(nil)
+        })
+    }
+}
+
 // MARK: - Main Overlay & Menu Bar Application Controller
 
 final class AdaAppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFieldDelegate, UNUserNotificationCenterDelegate {
@@ -2874,6 +3035,7 @@ final class AdaAppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
     private var anchorTopY: CGFloat = 0
     private var isHovering = false
     private var notificationsAuthorized = false
+    private let toastManager = AdaToastManager()
 
     private var isThinking = false
     private var deepArmed = false
@@ -2951,9 +3113,12 @@ final class AdaAppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         }
         let center = UNUserNotificationCenter.current()
         center.delegate = self
-        center.requestAuthorization(options: [.alert, .sound]) { [weak self] granted, _ in
-            DispatchQueue.main.async {
-                self?.notificationsAuthorized = granted
+        center.requestAuthorization(options: [.alert, .sound]) { [weak self] granted, err in
+            center.getNotificationSettings { settings in
+                DispatchQueue.main.async {
+                    self?.notificationsAuthorized = (settings.authorizationStatus == .authorized)
+                    adaLog("notif_auth=\(settings.authorizationStatus.rawValue) granted=\(granted) err=\(err?.localizedDescription ?? "none")")
+                }
             }
         }
 
@@ -3008,25 +3173,34 @@ final class AdaAppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
     }
 
     private func handleIncomingNotification(title: String, subtitle: String, body: String, urlString: String?, speak: String?) {
-        let content = UNMutableNotificationContent()
-        content.title = title
-        content.subtitle = subtitle
-        content.body = body
-        content.sound = .default
-        if let u = urlString, !u.isEmpty {
-            content.userInfo = ["url": u]
-        }
+        adaLog("Notify recibido: title=\(title) sub=\(subtitle) url=\(urlString ?? "") speak_len=\(speak?.count ?? 0)")
 
-        let req = UNNotificationRequest(
-            identifier: "ada.notify.\(UUID().uuidString)",
-            content: content,
-            trigger: nil
-        )
-        UNUserNotificationCenter.current().add(req) { [weak self] err in
-            if err != nil {
-                DispatchQueue.main.async {
-                    let msg = subtitle.isEmpty ? body : "\(subtitle) — \(body)"
-                    self?.notifyUser(msg)
+        UNUserNotificationCenter.current().getNotificationSettings { [weak self] settings in
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                if settings.authorizationStatus == .authorized {
+                    let content = UNMutableNotificationContent()
+                    content.title = title
+                    content.subtitle = subtitle
+                    content.body = body
+                    content.sound = .default
+                    if let u = urlString, !u.isEmpty {
+                        content.userInfo = ["url": u]
+                    }
+                    let req = UNNotificationRequest(
+                        identifier: "ada.notify.\(UUID().uuidString)",
+                        content: content,
+                        trigger: nil
+                    )
+                    UNUserNotificationCenter.current().add(req) { [weak self] err in
+                        if err != nil {
+                            DispatchQueue.main.async {
+                                self?.toastManager.show(title: title, subtitle: subtitle, body: body, urlString: urlString)
+                            }
+                        }
+                    }
+                } else {
+                    self.toastManager.show(title: title, subtitle: subtitle, body: body, urlString: urlString)
                 }
             }
         }

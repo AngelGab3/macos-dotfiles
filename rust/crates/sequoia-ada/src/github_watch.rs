@@ -1,14 +1,11 @@
 //! Lightweight ETag-gated GitHub repository update watcher for Ada.
 //!
 //! Monitors owned and collaborator repositories for the authenticated `gh` user
-//! (default `AngelGab3`). Emits NDJSON `notify` events to `Ada.app` for:
-//!   - `PushEvent`
-//!   - `PullRequestEvent` (`opened`, `reopened`, `synchronize`, merged `closed`)
-//!   - `IssuesEvent` (`opened`, `reopened`, `closed`)
-//!   - `IssueCommentEvent` / `PullRequestReviewCommentEvent` (`created`)
+//! (default `AngelGab3`). Uses real-time GitHub APIs (`sort=pushed`, `/commits`,
+//! `/issues`, `/issues/comments`) instead of the laggy `/events` endpoint.
 //!
-//! Self-updates produce silent clickable macOS banners; collaborator updates
-//! also request spoken delivery from Ada unless focus/Pomodoro mode is active.
+//! Self-updates produce silent clickable banners; collaborator updates also
+//! request spoken delivery from Ada unless focus/Pomodoro mode is active.
 
 use crate::exec::{run_cmd_timeout, AdaConfig};
 use crate::whatsapp_watch::{default_focus_mode_path, is_focus_mode_active};
@@ -33,6 +30,10 @@ pub struct RepoWatchEntry {
     pub pushed_at: String,
     #[serde(default)]
     pub updated_at: String,
+    #[serde(default)]
+    pub default_branch: String,
+    #[serde(default)]
+    pub last_commit_sha: String,
     #[serde(default)]
     pub events_etag: String,
 }
@@ -117,197 +118,291 @@ fn record_seen_id(state: &mut GitHubWatchState, id: &str) {
     }
 }
 
-/// Convert a single GitHub Repository Event JSON object into a notification, if relevant.
-pub fn parse_github_event(
-    event: &Value,
+fn commit_timestamp(c: &Value) -> &str {
+    c.get("commit")
+        .and_then(|v| v.get("committer"))
+        .and_then(|v| v.get("date"))
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            c.get("commit")
+                .and_then(|v| v.get("author"))
+                .and_then(|v| v.get("date"))
+                .and_then(|v| v.as_str())
+        })
+        .unwrap_or("")
+}
+
+fn commit_actor(c: &Value) -> &str {
+    c.get("author")
+        .and_then(|v| v.get("login"))
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            c.get("commit")
+                .and_then(|v| v.get("author"))
+                .and_then(|v| v.get("name"))
+                .and_then(|v| v.as_str())
+        })
+        .unwrap_or("Alguien")
+        .trim()
+}
+
+/// Extract a single notification from `/repos/{owner}/{repo}/commits` strictly newer than `prev_pushed_at`.
+/// Returns `(Option<GitHubNotification>, newest_sha)`.
+pub fn parse_commits_since(
+    commits: &[Value],
     full_name: &str,
-    user_login: &str,
+    default_branch: &str,
+    prev_pushed_at: &str,
+    prev_sha: &str,
+    state: &mut GitHubWatchState,
+    focus_active: bool,
+    assistant_busy: bool,
+) -> (Option<GitHubNotification>, String) {
+    let newest_sha = commits
+        .first()
+        .and_then(|c| c.get("sha"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+
+    let seen: HashSet<String> = state.seen_event_ids.iter().cloned().collect();
+    let mut fresh: Vec<&Value> = Vec::new();
+
+    for c in commits {
+        let sha = c.get("sha").and_then(|v| v.as_str()).unwrap_or("").trim();
+        if sha.is_empty() {
+            continue;
+        }
+        if !prev_sha.is_empty() && sha == prev_sha {
+            break;
+        }
+        let date = commit_timestamp(c);
+        if !prev_pushed_at.is_empty() && !date.is_empty() && date <= prev_pushed_at {
+            continue;
+        }
+        let key = format!("commit:{}", sha);
+        if seen.contains(&key) {
+            continue;
+        }
+        fresh.push(c);
+    }
+
+    if fresh.is_empty() {
+        return (None, newest_sha);
+    }
+
+    for c in &fresh {
+        if let Some(sha) = c.get("sha").and_then(|v| v.as_str()) {
+            record_seen_id(state, &format!("commit:{}", sha));
+        }
+    }
+
+    let head = fresh[0];
+    let sha = head.get("sha").and_then(|v| v.as_str()).unwrap_or("");
+    let actor = commit_actor(head);
+    let msg = head
+        .get("commit")
+        .and_then(|v| v.get("message"))
+        .and_then(|v| v.as_str())
+        .map(|m| truncate_chars(m, 78))
+        .unwrap_or_else(|| "Nuevo commit".to_string());
+    let url = head
+        .get("html_url")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| format!("https://github.com/{}/commit/{}", full_name, sha));
+
+    let repo_short = repo_short_name(full_name);
+    let branch = if default_branch.trim().is_empty() {
+        "main"
+    } else {
+        default_branch.trim()
+    };
+    let is_self = !state.user.is_empty() && actor.eq_ignore_ascii_case(&state.user);
+    let can_speak = !is_self && !focus_active && !assistant_busy;
+
+    let extra = fresh.len().saturating_sub(1);
+    let subtitle = if extra > 0 {
+        format!("Push en {} (+{} commits)", branch, extra)
+    } else {
+        format!("Push en {}", branch)
+    };
+    let body = format!("{}: {}", actor, msg);
+    let spoken = if can_speak {
+        format!("{} actualizó {} en {}: {}.", actor, repo_short, branch, msg)
+    } else {
+        String::new()
+    };
+
+    (
+        Some(GitHubNotification {
+            id: format!("commit:{}", sha),
+            title: format!("GitHub · {}", repo_short),
+            subtitle,
+            body,
+            url,
+            speak: spoken,
+            is_self,
+        }),
+        newest_sha,
+    )
+}
+
+/// Convert a GitHub issue or pull request item (from `/repos/{owner}/{repo}/issues?since=...`).
+pub fn parse_issue_or_pr_update(
+    item: &Value,
+    full_name: &str,
+    prev_updated_at: &str,
+    state: &mut GitHubWatchState,
     focus_active: bool,
     assistant_busy: bool,
 ) -> Option<GitHubNotification> {
-    let id = event.get("id").and_then(|v| v.as_str()).unwrap_or("").trim();
-    if id.is_empty() {
+    let updated_at = item.get("updated_at").and_then(|v| v.as_str()).unwrap_or("");
+    if updated_at.is_empty() || (!prev_updated_at.is_empty() && updated_at <= prev_updated_at) {
         return None;
     }
-    let ev_type = event.get("type").and_then(|v| v.as_str()).unwrap_or("");
-    let actor = event
-        .get("actor")
-        .and_then(|v| v.get("login"))
+    let num = item.get("number").and_then(|v| v.as_u64()).unwrap_or(0);
+    if num == 0 {
+        return None;
+    }
+    let dedup_key = format!("issue:{}:{}:{}", full_name, num, updated_at);
+    if state.seen_event_ids.iter().any(|x| x == &dedup_key) {
+        return None;
+    }
+    record_seen_id(state, &dedup_key);
+
+    let is_pr = item.get("pull_request").is_some();
+    let pr_merged = item
+        .get("pull_request")
+        .and_then(|p| p.get("merged_at"))
+        .and_then(|v| v.as_str())
+        .map(|s| !s.is_empty())
+        .unwrap_or(false);
+    let item_state = item.get("state").and_then(|v| v.as_str()).unwrap_or("open");
+    let created_at = item.get("created_at").and_then(|v| v.as_str()).unwrap_or("");
+    let verb = if pr_merged {
+        "mergeó"
+    } else if item_state == "closed" {
+        "cerró"
+    } else if created_at == updated_at {
+        "abrió"
+    } else {
+        "actualizó"
+    };
+    let actor = item
+        .get("user")
+        .and_then(|u| u.get("login"))
         .and_then(|v| v.as_str())
         .unwrap_or("Alguien")
         .trim();
-    let payload = event.get("payload").unwrap_or(&Value::Null);
-    let repo_short = repo_short_name(full_name);
-    let is_self = !user_login.is_empty() && actor.eq_ignore_ascii_case(user_login);
-    let can_speak = !is_self && !focus_active && !assistant_busy;
+    let title = truncate_chars(
+        item.get("title").and_then(|v| v.as_str()).unwrap_or("Actualización"),
+        70,
+    );
+    let url = item
+        .get("html_url")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| format!("https://github.com/{}", full_name));
 
-    let (subtitle, body, url, spoken_raw) = match ev_type {
-        "PushEvent" => {
-            let branch = payload
-                .get("ref")
-                .and_then(|v| v.as_str())
-                .unwrap_or("main")
-                .strip_prefix("refs/heads/")
-                .unwrap_or_else(|| payload.get("ref").and_then(|v| v.as_str()).unwrap_or("main"));
-            let commits = payload.get("commits").and_then(|v| v.as_array());
-            let commit_count = payload
-                .get("size")
-                .and_then(|v| v.as_u64())
-                .or_else(|| commits.map(|c| c.len() as u64))
-                .unwrap_or(1)
-                .max(1);
-            let headline = commits
-                .and_then(|arr| arr.first())
-                .and_then(|c| c.get("message"))
-                .and_then(|v| v.as_str())
-                .map(|m| truncate_chars(m, 70))
-                .unwrap_or_default();
-            let head = payload.get("head").and_then(|v| v.as_str()).unwrap_or("");
-            let url = if !head.is_empty() {
-                format!("https://github.com/{}/commit/{}", full_name, head)
-            } else {
-                format!("https://github.com/{}/commits/{}", full_name, branch)
-            };
-            let body = if !headline.is_empty() {
-                format!("{}: {}", actor, headline)
-            } else if commit_count == 1 {
-                format!("{} subió 1 commit a {}", actor, branch)
-            } else {
-                format!("{} subió {} commits a {}", actor, commit_count, branch)
-            };
-            let spoken = format!("{} actualizó {} en la rama {}.", actor, repo_short, branch);
-            (format!("Push en {}", branch), body, url, spoken)
-        }
-        "PullRequestEvent" => {
-            let action = payload.get("action").and_then(|v| v.as_str()).unwrap_or("");
-            let pr = payload.get("pull_request").unwrap_or(&Value::Null);
-            let merged = pr.get("merged").and_then(|v| v.as_bool()).unwrap_or(false);
-            let verb = match action {
-                "opened" => "abrió",
-                "reopened" => "reabrió",
-                "synchronize" => "actualizó",
-                "closed" if merged => "mergeó",
-                _ => return None,
-            };
-            let num = pr
-                .get("number")
-                .or_else(|| payload.get("number"))
-                .and_then(|v| v.as_u64())
-                .unwrap_or(0);
-            let title = truncate_chars(
-                pr.get("title").and_then(|v| v.as_str()).unwrap_or("Pull request"),
-                70,
-            );
-            let url = pr
-                .get("html_url")
-                .and_then(|v| v.as_str())
-                .filter(|s| !s.is_empty())
-                .map(|s| s.to_string())
-                .unwrap_or_else(|| format!("https://github.com/{}/pulls", full_name));
-            let subtitle = if num > 0 {
-                format!("PR #{}", num)
-            } else {
-                "Pull Request".to_string()
-            };
-            let body = format!("{} {}: {}", actor, verb, title);
-            let spoken = format!(
-                "{} {} un pull request en {}: {}.",
-                actor, verb, repo_short, title
-            );
-            (subtitle, body, url, spoken)
-        }
-        "IssuesEvent" => {
-            let action = payload.get("action").and_then(|v| v.as_str()).unwrap_or("");
-            let verb = match action {
-                "opened" => "abrió",
-                "reopened" => "reabrió",
-                "closed" => "cerró",
-                _ => return None,
-            };
-            let issue = payload.get("issue").unwrap_or(&Value::Null);
-            let num = issue.get("number").and_then(|v| v.as_u64()).unwrap_or(0);
-            let title = truncate_chars(
-                issue.get("title").and_then(|v| v.as_str()).unwrap_or("Issue"),
-                70,
-            );
-            let url = issue
-                .get("html_url")
-                .and_then(|v| v.as_str())
-                .filter(|s| !s.is_empty())
-                .map(|s| s.to_string())
-                .unwrap_or_else(|| format!("https://github.com/{}/issues", full_name));
-            let subtitle = if num > 0 {
-                format!("Issue #{}", num)
-            } else {
-                "Issue".to_string()
-            };
-            let body = format!("{} {}: {}", actor, verb, title);
-            let spoken = format!("{} {} un issue en {}: {}.", actor, verb, repo_short, title);
-            (subtitle, body, url, spoken)
-        }
-        "IssueCommentEvent" | "PullRequestReviewCommentEvent" => {
-            let action = payload.get("action").and_then(|v| v.as_str()).unwrap_or("");
-            if action != "created" {
-                return None;
-            }
-            let comment = payload.get("comment").unwrap_or(&Value::Null);
-            let snippet = truncate_chars(
-                comment.get("body").and_then(|v| v.as_str()).unwrap_or(""),
-                75,
-            );
-            let url = comment
-                .get("html_url")
-                .or_else(|| payload.get("issue").and_then(|i| i.get("html_url")))
-                .or_else(|| payload.get("pull_request").and_then(|p| p.get("html_url")))
-                .and_then(|v| v.as_str())
-                .filter(|s| !s.is_empty())
-                .map(|s| s.to_string())
-                .unwrap_or_else(|| format!("https://github.com/{}", full_name));
-            let body = if snippet.is_empty() {
-                format!("{} dejó un comentario", actor)
-            } else {
-                format!("{}: {}", actor, snippet)
-            };
-            let spoken = format!("{} comentó en {}.", actor, repo_short);
-            ("Nuevo comentario".to_string(), body, url, spoken)
-        }
-        _ => return None,
+    let repo_short = repo_short_name(full_name);
+    let is_self = !state.user.is_empty() && actor.eq_ignore_ascii_case(&state.user);
+    let can_speak = !is_self && !focus_active && !assistant_busy;
+    let subtitle = if is_pr {
+        format!("PR #{}", num)
+    } else {
+        format!("Issue #{}", num)
+    };
+    let kind_word = if is_pr { "un pull request" } else { "un issue" };
+    let body = format!("{} {}: {}", actor, verb, title);
+    let speak = if can_speak {
+        format!("{} {} {} en {}: {}.", actor, verb, kind_word, repo_short, title)
+    } else {
+        String::new()
     };
 
     Some(GitHubNotification {
-        id: id.to_string(),
+        id: dedup_key,
         title: format!("GitHub · {}", repo_short),
         subtitle,
         body,
         url,
-        speak: if can_speak { spoken_raw } else { String::new() },
+        speak,
         is_self,
     })
 }
 
-/// Process a batch of events (newest-first from GitHub API) against `state`,
-/// deduplicating by `seen_event_ids` and returning notifications oldest-to-newest.
-pub fn collect_new_notifications(
-    events: &[Value],
+/// Convert a GitHub issue/PR comment (from `/repos/{owner}/{repo}/issues/comments?since=...`).
+pub fn parse_issue_comment(
+    comment: &Value,
     full_name: &str,
+    prev_updated_at: &str,
     state: &mut GitHubWatchState,
     focus_active: bool,
     assistant_busy: bool,
-) -> Vec<GitHubNotification> {
-    let seen: HashSet<String> = state.seen_event_ids.iter().cloned().collect();
-    let user_login = state.user.clone();
-    let mut out = Vec::new();
-    for ev in events.iter().rev() {
-        let id = ev.get("id").and_then(|v| v.as_str()).unwrap_or("").trim();
-        if id.is_empty() || seen.contains(id) {
-            continue;
-        }
-        record_seen_id(state, id);
-        if let Some(note) = parse_github_event(ev, full_name, &user_login, focus_active, assistant_busy) {
-            out.push(note);
-        }
+) -> Option<GitHubNotification> {
+    let cid = comment.get("id").and_then(|v| v.as_u64()).unwrap_or(0);
+    if cid == 0 {
+        return None;
     }
-    out
+    let updated_at = comment
+        .get("updated_at")
+        .or_else(|| comment.get("created_at"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    if !prev_updated_at.is_empty() && !updated_at.is_empty() && updated_at <= prev_updated_at {
+        return None;
+    }
+    let dedup_key = format!("comment:{}", cid);
+    if state.seen_event_ids.iter().any(|x| x == &dedup_key) {
+        return None;
+    }
+    record_seen_id(state, &dedup_key);
+
+    let actor = comment
+        .get("user")
+        .and_then(|u| u.get("login"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("Alguien")
+        .trim();
+    let snippet = truncate_chars(
+        comment.get("body").and_then(|v| v.as_str()).unwrap_or(""),
+        75,
+    );
+    let url = comment
+        .get("html_url")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| format!("https://github.com/{}", full_name));
+
+    let repo_short = repo_short_name(full_name);
+    let is_self = !state.user.is_empty() && actor.eq_ignore_ascii_case(&state.user);
+    let can_speak = !is_self && !focus_active && !assistant_busy;
+    let body = if snippet.is_empty() {
+        format!("{} dejó un comentario", actor)
+    } else {
+        format!("{}: {}", actor, snippet)
+    };
+    let speak = if can_speak {
+        format!("{} comentó en {}.", actor, repo_short)
+    } else {
+        String::new()
+    };
+
+    Some(GitHubNotification {
+        id: dedup_key,
+        title: format!("GitHub · {}", repo_short),
+        subtitle: "Nuevo comentario".to_string(),
+        body,
+        url,
+        speak,
+        is_self,
+    })
 }
 
 fn fetch_gh_token() -> Option<String> {
@@ -389,7 +484,7 @@ pub fn github_watcher_loop<F>(
         .filter(|s| !s.trim().is_empty())
         .map(PathBuf::from)
         .unwrap_or_else(default_focus_mode_path);
-    let poll_secs = cfg.github_poll_seconds.clamp(30, 300);
+    let poll_secs = cfg.github_poll_seconds.clamp(15, 300);
 
     let agent = ureq::AgentBuilder::new()
         .timeout_connect(Duration::from_secs(6))
@@ -441,7 +536,7 @@ pub fn github_watcher_loop<F>(
         }
 
         let repos_url = format!(
-            "{}/user/repos?affiliation=owner,collaborator&sort=updated&direction=desc&per_page=30",
+            "{}/user/repos?affiliation=owner,collaborator&sort=pushed&direction=desc&per_page=50",
             GITHUB_API_BASE
         );
         match github_get_json(&agent, &repos_url, &cur_token, &state.repos_etag) {
@@ -455,7 +550,7 @@ pub fn github_watcher_loop<F>(
                 }
                 if let Some(arr) = body.as_array() {
                     let is_baseline = state.repos.is_empty();
-                    let mut changed: Vec<(String, String, String)> = Vec::new();
+                    let mut changed: Vec<(String, String, String, String)> = Vec::new();
 
                     for repo in arr {
                         let full_name = match repo.get("full_name").and_then(|v| v.as_str()) {
@@ -472,6 +567,11 @@ pub fn github_watcher_loop<F>(
                             .and_then(|v| v.as_str())
                             .unwrap_or("")
                             .to_string();
+                        let default_branch = repo
+                            .get("default_branch")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("main")
+                            .to_string();
 
                         if is_baseline {
                             state.repos.insert(
@@ -479,6 +579,8 @@ pub fn github_watcher_loop<F>(
                                 RepoWatchEntry {
                                     pushed_at,
                                     updated_at,
+                                    default_branch,
+                                    last_commit_sha: String::new(),
                                     events_etag: String::new(),
                                 },
                             );
@@ -486,10 +588,13 @@ pub fn github_watcher_loop<F>(
                             let prev = state.repos.get(&full_name);
                             let did_change = match prev {
                                 None => true,
-                                Some(p) => p.pushed_at != pushed_at || p.updated_at != updated_at,
+                                Some(p) => {
+                                    (!pushed_at.is_empty() && pushed_at > p.pushed_at)
+                                        || (!updated_at.is_empty() && updated_at > p.updated_at)
+                                }
                             };
                             if did_change {
-                                changed.push((full_name, pushed_at, updated_at));
+                                changed.push((full_name, pushed_at, updated_at, default_branch));
                             }
                         }
                     }
@@ -501,71 +606,147 @@ pub fn github_watcher_loop<F>(
                         let assistant_busy = busy.load(Ordering::Relaxed);
                         let mut dirty = true;
 
-                        for (full_name, pushed_at, updated_at) in
+                        for (full_name, pushed_at, updated_at, default_branch) in
                             changed.into_iter().take(MAX_CHANGED_REPOS_PER_CYCLE)
                         {
                             if stop.load(Ordering::Relaxed) {
                                 break;
                             }
-                            let prev_etag = state
-                                .repos
-                                .get(&full_name)
-                                .map(|r| r.events_etag.clone())
-                                .unwrap_or_default();
-                            let ev_url = format!(
-                                "{}/repos/{}/events?per_page=10",
-                                GITHUB_API_BASE, full_name
-                            );
-                            match github_get_json(&agent, &ev_url, &cur_token, &prev_etag) {
-                                FetchOutcome::Unauthorized => {
-                                    token = None;
-                                    break;
-                                }
-                                FetchOutcome::NotModified => {
-                                    state.repos.insert(
-                                        full_name,
-                                        RepoWatchEntry {
-                                            pushed_at,
-                                            updated_at,
-                                            events_etag: prev_etag,
-                                        },
-                                    );
-                                    dirty = true;
-                                }
-                                FetchOutcome::Ok { etag: ev_etag, body: ev_body } => {
-                                    if let Some(ev_arr) = ev_body.as_array() {
-                                        let notes = collect_new_notifications(
-                                            ev_arr,
-                                            &full_name,
-                                            &mut state,
-                                            focus_active,
-                                            assistant_busy,
-                                        );
-                                        for note in notes {
-                                            emit(json!({
-                                                "event": "notify",
-                                                "source": "github",
-                                                "title": note.title,
-                                                "subtitle": note.subtitle,
-                                                "body": note.body,
-                                                "url": note.url,
-                                                "speak": note.speak,
-                                            }));
+                            let prev = state.repos.get(&full_name).cloned().unwrap_or_default();
+                            let push_changed = prev.pushed_at.is_empty()
+                                || (!pushed_at.is_empty() && pushed_at > prev.pushed_at);
+                            let update_changed = prev.updated_at.is_empty()
+                                || (!updated_at.is_empty() && updated_at > prev.updated_at);
+                            let mut new_sha = prev.last_commit_sha.clone();
+                            let mut emit_list: Vec<GitHubNotification> = Vec::new();
+                            let mut emitted_push = false;
+
+                            // 1. Real-time commits API for pushes
+                            if push_changed {
+                                let commits_url = format!(
+                                    "{}/repos/{}/commits?per_page=5",
+                                    GITHUB_API_BASE, full_name
+                                );
+                                match github_get_json(&agent, &commits_url, &cur_token, "") {
+                                    FetchOutcome::Unauthorized => {
+                                        token = None;
+                                        break;
+                                    }
+                                    FetchOutcome::Ok { body: c_body, .. } => {
+                                        if let Some(c_arr) = c_body.as_array() {
+                                            let (note_opt, newest_sha) = parse_commits_since(
+                                                c_arr,
+                                                &full_name,
+                                                &default_branch,
+                                                &prev.pushed_at,
+                                                &prev.last_commit_sha,
+                                                &mut state,
+                                                focus_active,
+                                                assistant_busy,
+                                            );
+                                            if !newest_sha.is_empty() {
+                                                new_sha = newest_sha;
+                                            }
+                                            if let Some(note) = note_opt {
+                                                emit_list.push(note);
+                                                emitted_push = true;
+                                            }
                                         }
                                     }
-                                    let entry_etag = if ev_etag.is_empty() { prev_etag } else { ev_etag };
-                                    state.repos.insert(
-                                        full_name,
-                                        RepoWatchEntry {
-                                            pushed_at,
-                                            updated_at,
-                                            events_etag: entry_etag,
-                                        },
-                                    );
-                                    dirty = true;
+                                    _ => {}
                                 }
-                                FetchOutcome::Error => {}
+
+                                // Fallback if push hit a non-default branch or commits API lagged
+                                if !emitted_push && !prev.pushed_at.is_empty() && !pushed_at.is_empty() {
+                                    let fb_key = format!("push:{}:{}", full_name, pushed_at);
+                                    if !state.seen_event_ids.iter().any(|x| x == &fb_key) {
+                                        record_seen_id(&mut state, &fb_key);
+                                        let repo_short = repo_short_name(&full_name);
+                                        emit_list.push(GitHubNotification {
+                                            id: fb_key,
+                                            title: format!("GitHub · {}", repo_short),
+                                            subtitle: "Nuevo push".to_string(),
+                                            body: format!("Actualización detectada en {}", repo_short),
+                                            url: format!("https://github.com/{}", full_name),
+                                            speak: String::new(),
+                                            is_self: true,
+                                        });
+                                    }
+                                }
                             }
+
+                            // 2. Real-time Issues/PRs & Comments APIs
+                            if update_changed && !prev.updated_at.is_empty() {
+                                let issues_url = format!(
+                                    "{}/repos/{}/issues?state=all&sort=updated&direction=desc&per_page=5&since={}",
+                                    GITHUB_API_BASE, full_name, prev.updated_at
+                                );
+                                if let FetchOutcome::Ok { body: i_body, .. } =
+                                    github_get_json(&agent, &issues_url, &cur_token, "")
+                                {
+                                    if let Some(i_arr) = i_body.as_array() {
+                                        for item in i_arr.iter().rev() {
+                                            if let Some(n) = parse_issue_or_pr_update(
+                                                item,
+                                                &full_name,
+                                                &prev.updated_at,
+                                                &mut state,
+                                                focus_active,
+                                                assistant_busy,
+                                            ) {
+                                                emit_list.push(n);
+                                            }
+                                        }
+                                    }
+                                }
+
+                                let comments_url = format!(
+                                    "{}/repos/{}/issues/comments?sort=updated&direction=desc&per_page=5&since={}",
+                                    GITHUB_API_BASE, full_name, prev.updated_at
+                                );
+                                if let FetchOutcome::Ok { body: cm_body, .. } =
+                                    github_get_json(&agent, &comments_url, &cur_token, "")
+                                {
+                                    if let Some(cm_arr) = cm_body.as_array() {
+                                        for cm in cm_arr.iter().rev() {
+                                            if let Some(n) = parse_issue_comment(
+                                                cm,
+                                                &full_name,
+                                                &prev.updated_at,
+                                                &mut state,
+                                                focus_active,
+                                                assistant_busy,
+                                            ) {
+                                                emit_list.push(n);
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            for note in emit_list {
+                                emit(json!({
+                                    "event": "notify",
+                                    "source": "github",
+                                    "title": note.title,
+                                    "subtitle": note.subtitle,
+                                    "body": note.body,
+                                    "url": note.url,
+                                    "speak": note.speak,
+                                }));
+                            }
+
+                            state.repos.insert(
+                                full_name,
+                                RepoWatchEntry {
+                                    pushed_at,
+                                    updated_at,
+                                    default_branch,
+                                    last_commit_sha: new_sha,
+                                    events_etag: prev.events_etag,
+                                },
+                            );
+                            dirty = true;
                         }
 
                         if dirty {
@@ -585,167 +766,182 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_parse_github_events_and_speak_policy() {
-        let push_self = json!({
-            "id": "101",
-            "type": "PushEvent",
-            "actor": { "login": "AngelGab3" },
-            "payload": {
-                "ref": "refs/heads/main",
-                "head": "abc1234",
-                "size": 1,
-                "commits": [{ "message": "fix: improve Ada TTS latency\nmore details" }]
-            }
-        });
-        let n1 = parse_github_event(&push_self, "AngelGab3/macos-dotfiles", "AngelGab3", false, false)
-            .expect("push self");
-        assert_eq!(n1.title, "GitHub · macos-dotfiles");
-        assert_eq!(n1.subtitle, "Push en main");
-        assert_eq!(n1.body, "AngelGab3: fix: improve Ada TTS latency");
-        assert_eq!(n1.url, "https://github.com/AngelGab3/macos-dotfiles/commit/abc1234");
-        assert!(n1.is_self);
-        assert!(n1.speak.is_empty(), "self update must be silent");
-
-        let push_collab = json!({
-            "id": "102",
-            "type": "PushEvent",
-            "actor": { "login": "octocat" },
-            "payload": {
-                "ref": "refs/heads/feat/ui",
-                "head": "def5678",
-                "size": 2,
-                "commits": []
-            }
-        });
-        let n2 = parse_github_event(&push_collab, "AngelGab3/Kandly", "AngelGab3", false, false)
-            .expect("push collab");
-        assert!(!n2.is_self);
-        assert_eq!(n2.body, "octocat subió 2 commits a feat/ui");
-        assert_eq!(n2.speak, "octocat actualizó Kandly en la rama feat/ui.");
-
-        let n2_focus = parse_github_event(&push_collab, "AngelGab3/Kandly", "AngelGab3", true, false)
-            .expect("push collab focus");
-        assert!(n2_focus.speak.is_empty(), "focus mode must silence Ada voice");
-
-        let pr_opened = json!({
-            "id": "103",
-            "type": "PullRequestEvent",
-            "actor": { "login": "alice" },
-            "payload": {
-                "action": "opened",
-                "number": 42,
-                "pull_request": {
-                    "number": 42,
-                    "title": "Add dark mode toggle",
-                    "html_url": "https://github.com/AngelGab3/Kandly/pull/42",
-                    "merged": false
-                }
-            }
-        });
-        let n3 = parse_github_event(&pr_opened, "AngelGab3/Kandly", "AngelGab3", false, false)
-            .expect("pr opened");
-        assert_eq!(n3.subtitle, "PR #42");
-        assert_eq!(n3.body, "alice abrió: Add dark mode toggle");
-        assert_eq!(n3.url, "https://github.com/AngelGab3/Kandly/pull/42");
-        assert_eq!(n3.speak, "alice abrió un pull request en Kandly: Add dark mode toggle.");
-
-        let pr_merged = json!({
-            "id": "104",
-            "type": "PullRequestEvent",
-            "actor": { "login": "bob" },
-            "payload": {
-                "action": "closed",
-                "pull_request": {
-                    "number": 43,
-                    "title": "Speed up build",
-                    "html_url": "https://github.com/AngelGab3/Kandly/pull/43",
-                    "merged": true
-                }
-            }
-        });
-        let n4 = parse_github_event(&pr_merged, "AngelGab3/Kandly", "AngelGab3", false, false)
-            .expect("pr merged");
-        assert_eq!(n4.body, "bob mergeó: Speed up build");
-
-        let issue_opened = json!({
-            "id": "105",
-            "type": "IssuesEvent",
-            "actor": { "login": "carol" },
-            "payload": {
-                "action": "opened",
-                "issue": {
-                    "number": 7,
-                    "title": "Button alignment bug",
-                    "html_url": "https://github.com/AngelGab3/piano-studio/issues/7"
-                }
-            }
-        });
-        let n5 = parse_github_event(&issue_opened, "AngelGab3/piano-studio", "AngelGab3", false, false)
-            .expect("issue opened");
-        assert_eq!(n5.subtitle, "Issue #7");
-        assert_eq!(n5.body, "carol abrió: Button alignment bug");
-        assert_eq!(n5.url, "https://github.com/AngelGab3/piano-studio/issues/7");
-
-        let comment = json!({
-            "id": "106",
-            "type": "IssueCommentEvent",
-            "actor": { "login": "dave" },
-            "payload": {
-                "action": "created",
-                "comment": {
-                    "body": "Looks good to me!\nSecond line ignored",
-                    "html_url": "https://github.com/AngelGab3/piano-studio/issues/7#issuecomment-1"
-                }
-            }
-        });
-        let n6 = parse_github_event(&comment, "AngelGab3/piano-studio", "AngelGab3", false, false)
-            .expect("comment");
-        assert_eq!(n6.subtitle, "Nuevo comentario");
-        assert_eq!(n6.body, "dave: Looks good to me!");
-        assert_eq!(n6.speak, "dave comentó en piano-studio.");
-
-        for ignored_type in ["WatchEvent", "ForkEvent", "ReleaseEvent"] {
-            let ev = json!({
-                "id": format!("ign-{}", ignored_type),
-                "type": ignored_type,
-                "actor": { "login": "stranger" },
-                "payload": {}
-            });
-            assert!(
-                parse_github_event(&ev, "AngelGab3/Kandly", "AngelGab3", false, false).is_none(),
-                "{} must be ignored",
-                ignored_type
-            );
-        }
-    }
-
-    #[test]
-    fn test_collect_deduplicates_seen_event_ids() {
+    fn test_parse_commits_since_and_speak_policy() {
         let mut state = GitHubWatchState {
             user: "AngelGab3".to_string(),
             ..Default::default()
         };
-        let events = vec![
+        let commits_self = vec![
             json!({
-                "id": "e2",
-                "type": "PushEvent",
-                "actor": { "login": "octocat" },
-                "payload": { "ref": "refs/heads/main", "head": "222", "commits": [{ "message": "second" }] }
+                "sha": "sha_new_1",
+                "html_url": "https://github.com/AngelGab3/macos-dotfiles/commit/sha_new_1",
+                "author": { "login": "AngelGab3" },
+                "commit": {
+                    "message": "fix(ada): real-time GitHub watcher\nextra line",
+                    "committer": { "date": "2026-12-30T17:30:00Z" }
+                }
             }),
             json!({
-                "id": "e1",
-                "type": "PushEvent",
-                "actor": { "login": "octocat" },
-                "payload": { "ref": "refs/heads/main", "head": "111", "commits": [{ "message": "first" }] }
+                "sha": "sha_old",
+                "html_url": "https://github.com/AngelGab3/macos-dotfiles/commit/sha_old",
+                "author": { "login": "AngelGab3" },
+                "commit": {
+                    "message": "older commit",
+                    "committer": { "date": "2026-12-30T17:18:00Z" }
+                }
             }),
         ];
-        let first = collect_new_notifications(&events, "AngelGab3/Kandly", &mut state, false, false);
-        assert_eq!(first.len(), 2);
-        // Oldest-to-newest order
-        assert_eq!(first[0].id, "e1");
-        assert_eq!(first[1].id, "e2");
+        let (n1, newest) = parse_commits_since(
+            &commits_self,
+            "AngelGab3/macos-dotfiles",
+            "main",
+            "2026-12-30T17:18:12Z",
+            "",
+            &mut state,
+            false,
+            false,
+        );
+        let n1 = n1.expect("new self commit");
+        assert_eq!(newest, "sha_new_1");
+        assert_eq!(n1.title, "GitHub · macos-dotfiles");
+        assert_eq!(n1.subtitle, "Push en main");
+        assert_eq!(n1.body, "AngelGab3: fix(ada): real-time GitHub watcher");
+        assert!(n1.is_self && n1.speak.is_empty());
 
-        let second = collect_new_notifications(&events, "AngelGab3/Kandly", &mut state, false, false);
-        assert!(second.is_empty(), "already seen events must not repeat");
+        // Deduplicated on replay
+        let (dup, _) = parse_commits_since(
+            &commits_self,
+            "AngelGab3/macos-dotfiles",
+            "main",
+            "2026-12-30T17:18:12Z",
+            "",
+            &mut state,
+            false,
+            false,
+        );
+        assert!(dup.is_none());
+
+        // Multi-commit collaborator batch speaks when focus is off, silent when focus is on
+        let commits_collab = vec![
+            json!({
+                "sha": "sha_c2",
+                "html_url": "https://github.com/AngelGab3/Kandly/commit/sha_c2",
+                "author": { "login": "octocat" },
+                "commit": {
+                    "message": "second feature",
+                    "committer": { "date": "2026-12-30T17:40:00Z" }
+                }
+            }),
+            json!({
+                "sha": "sha_c1",
+                "html_url": "https://github.com/AngelGab3/Kandly/commit/sha_c1",
+                "author": { "login": "octocat" },
+                "commit": {
+                    "message": "first feature",
+                    "committer": { "date": "2026-12-30T17:39:00Z" }
+                }
+            }),
+        ];
+        let (n2, _) = parse_commits_since(
+            &commits_collab,
+            "AngelGab3/Kandly",
+            "main",
+            "2026-12-30T17:18:12Z",
+            "",
+            &mut state,
+            false,
+            false,
+        );
+        let n2 = n2.expect("collab batch");
+        assert_eq!(n2.subtitle, "Push en main (+1 commits)");
+        assert_eq!(n2.speak, "octocat actualizó Kandly en main: second feature.");
+
+        let mut state_focus = GitHubWatchState {
+            user: "AngelGab3".to_string(),
+            ..Default::default()
+        };
+        let (n2f, _) = parse_commits_since(
+            &commits_collab,
+            "AngelGab3/Kandly",
+            "main",
+            "2026-12-30T17:18:12Z",
+            "",
+            &mut state_focus,
+            true,
+            false,
+        );
+        assert!(n2f.expect("collab focus").speak.is_empty());
+    }
+
+    #[test]
+    fn test_parse_issue_pr_and_comment_updates() {
+        let mut state = GitHubWatchState {
+            user: "AngelGab3".to_string(),
+            ..Default::default()
+        };
+        let pr = json!({
+            "number": 42,
+            "title": "Add dark mode toggle",
+            "state": "open",
+            "created_at": "2026-12-30T18:00:00Z",
+            "updated_at": "2026-12-30T18:00:00Z",
+            "html_url": "https://github.com/AngelGab3/Kandly/pull/42",
+            "user": { "login": "alice" },
+            "pull_request": { "merged_at": null }
+        });
+        let np = parse_issue_or_pr_update(
+            &pr,
+            "AngelGab3/Kandly",
+            "2026-12-30T17:00:00Z",
+            &mut state,
+            false,
+            false,
+        )
+        .expect("pr");
+        assert_eq!(np.subtitle, "PR #42");
+        assert_eq!(np.body, "alice abrió: Add dark mode toggle");
+        assert_eq!(np.speak, "alice abrió un pull request en Kandly: Add dark mode toggle.");
+
+        let issue = json!({
+            "number": 7,
+            "title": "Button alignment bug",
+            "state": "open",
+            "created_at": "2026-12-30T18:05:00Z",
+            "updated_at": "2026-12-30T18:05:00Z",
+            "html_url": "https://github.com/AngelGab3/piano-studio/issues/7",
+            "user": { "login": "AngelGab3" }
+        });
+        let ni = parse_issue_or_pr_update(
+            &issue,
+            "AngelGab3/piano-studio",
+            "2026-12-30T17:00:00Z",
+            &mut state,
+            false,
+            false,
+        )
+        .expect("issue");
+        assert_eq!(ni.subtitle, "Issue #7");
+        assert!(ni.is_self && ni.speak.is_empty());
+
+        let cm = json!({
+            "id": 999,
+            "body": "Looks good to me!\nMore lines",
+            "created_at": "2026-12-30T18:10:00Z",
+            "updated_at": "2026-12-30T18:10:00Z",
+            "html_url": "https://github.com/AngelGab3/piano-studio/issues/7#issuecomment-999",
+            "user": { "login": "dave" }
+        });
+        let nc = parse_issue_comment(
+            &cm,
+            "AngelGab3/piano-studio",
+            "2026-12-30T17:00:00Z",
+            &mut state,
+            false,
+            false,
+        )
+        .expect("comment");
+        assert_eq!(nc.subtitle, "Nuevo comentario");
+        assert_eq!(nc.body, "dave: Looks good to me!");
+        assert_eq!(nc.speak, "dave comentó en piano-studio.");
     }
 }

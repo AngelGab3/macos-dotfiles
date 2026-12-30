@@ -20,7 +20,7 @@ return {
     daily_notes = {
       folder = "diario",
       date_format = "%Y-%m-%d",
-      template = nil,
+      template = "diario.md",
     },
     templates = {
       folder = "templates",
