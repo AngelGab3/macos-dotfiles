@@ -4,9 +4,10 @@ description: >-
   Operates the user's macOS Sequoia dotfiles environment (AeroSpace tiling WM,
   Pomodoro timer, Chrome Social Lock, grayscale Reading Mode, Pywal16 wallpapers,
   YouTube Audio daemon on :8767, Audio/Bluetooth/EQ/Find Buds, Kandly local worker
-  on :8765, Obsidian vaults in ~/Notes and ~/Documents/My_notes/vault, and
-  Geometry_and_Physics). Use whenever the user asks Ada or Antigravity to control
-  their Mac, focus tools, audio, music, wallpapers, daily notes, or Sequoia widgets.
+  on :8765, Obsidian vaults in ~/Notes and ~/Documents/My_notes/vault,
+  Geometry_and_Physics, and Wi-Fi printing (Brother DCP-T310 via Aspire). Use
+  whenever the user asks Ada or Antigravity to control their Mac, focus tools,
+  audio, music, wallpapers, daily notes, printing, or Sequoia widgets.
 ---
 
 # Sequoia macOS Ecosystem Control
@@ -96,6 +97,20 @@ osascript -e 'tell application id "tracesOf.Uebersicht" to refresh' >/dev/null 2
 - Open Piano Studio: `~/Scripts/widgets/actions.sh open-piano`
 - Open Antigravity CLI in Kitty: `~/Scripts/widgets/actions.sh open-agy`
 - Connected cloud plugins: use `gcalendar` for Google Calendar, `gdrive` for Google Drive, and `notion` for Notion databases/pages whenever the user asks about schedules, documents, or tasks in those services.
+
+## 5b. Impresión Wi-Fi (Brother DCP-T310 vía Acer Aspire)
+
+- **Cola predeterminada en macOS (Wi-Fi local, IPP Everywhere PDF):** `DCPT310` (`ipp://Aspire.local:631/printers/DCPT310`). Funciona aunque la Aspire esté bloqueada o con la tapa cerrada (solo necesita estar encendida).
+- **Respaldo fuera de casa (Tailscale):** si `Aspire.local` no responde pero Tailscale está activo, usar `lp -h aspire:631 -d DCPT310 "<archivo>"`.
+- **Confirmación obligatoria antes de imprimir:** antes de ejecutar `lp`, verifica que el archivo exista (si el usuario señala un `.tex` y existe el `.pdf` compilado hermano, usa el `.pdf`; si es PDF, consulta páginas con `mdls -name kMDItemNumberOfPages -raw "<pdf>"` o `pdfinfo "<pdf>" | awk '/^Pages:/ {print $2}'`) y **confirma brevemente por voz** nombre del archivo, número de páginas, copias y si va en color o blanco y negro para evitar gastar papel o tinta por error.
+- **Comandos exactos:**
+  - Imprimir (color normal): `lp -d DCPT310 "<archivo>"`
+  - Blanco y negro: `lp -d DCPT310 -o ColorModel=Gray "<archivo>"` (por Tailscale directo al servidor: usar `-o BRMonoColor=Mono`)
+  - Borrador / ahorro de tinta: añadir `-o cupsPrintQuality=Draft`
+  - Copias y rango de páginas: `-n <N>` y `-P <ej. 1-3>` (y `-o fit-to-page` para imágenes)
+  - Estado y cola de impresión: `lpstat -p DCPT310 -o`
+  - Cancelar trabajos: `cancel -a DCPT310` (pide confirmación si hay varios trabajos en cola)
+  - Últimos PDFs descargados: `ls -t ~/Downloads/*.pdf 2>/dev/null | head -n 5`
 
 ## 6. Ada extras (Level 0)
 
