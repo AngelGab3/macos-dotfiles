@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 import AVFoundation
 import Foundation
 import Speech
@@ -2937,7 +2938,7 @@ final class AdaAppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        adaLog("Ada iniciado (background=\(startInBackground), wake=\(wakeWordEnabled), voice=\(speaker.voiceID), action=\(initialAction ?? "none"))")
+        adaLog("Ada iniciado (background=\(startInBackground), wake=\(wakeWordEnabled), voice=\(speaker.voiceID), ax_trusted=\(AXIsProcessTrusted()), action=\(initialAction ?? "none"))")
         setupMenuBar()
         installEditMenu()
 
@@ -4398,7 +4399,8 @@ if args.first == "--check" {
     let r = SFSpeechRecognizer(locale: Locale(identifier: "es-MX"))
     let onDev = r?.supportsOnDeviceRecognition ?? false
     let avail = r?.isAvailable ?? false
-    print("{\"ok\":true,\"locale\":\"es-MX\",\"available\":\(avail),\"on_device\":\(onDev)}")
+    let ax = AXIsProcessTrusted()
+    print("{\"ok\":true,\"locale\":\"es-MX\",\"available\":\(avail),\"on_device\":\(onDev),\"ax_trusted\":\(ax)}")
     exit(0)
 }
 

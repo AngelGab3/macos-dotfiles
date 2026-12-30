@@ -371,7 +371,7 @@ pub struct LearnedL0Prefs {
     pub study_music: Option<String>,
     pub study_eq: Option<String>,
     pub default_bt: Option<String>,
-    pub contact_aliases: HashMap<String, String>,
+    pub contact_aliases: HashMap<String, Vec<String>>,
     pub contact_tones: HashMap<String, String>,
     pub contact_phones: HashMap<String, String>,
 }
@@ -1575,40 +1575,109 @@ pub fn resolve_l0_preferences(cfg: &AdaConfig) -> LearnedL0Prefs {
             }
         }
 
-        // Contact aliases ("mi novia es Rosh", "David es David Papu", "Papu es David")
+        // Contact aliases ("mi novia es Rosh", "Papá en WhatsApp es Citelum y AIMT", "Mamá en WhatsApp está guardada como 'Mamá <3'")
+        static ALIAS_SPLIT_RE: OnceLock<Regex> = OnceLock::new();
+        let split_re = ALIAS_SPLIT_RE.get_or_init(|| {
+            Regex::new(r"(?i)\s+(?:y|o)\s+|[,;/]+").unwrap()
+        });
+        let strip_outer_quotes = |s: &str| -> String {
+            s.trim()
+                .trim_end_matches('.')
+                .trim()
+                .trim_matches(|c| matches!(c, '\'' | '"' | '«' | '»' | '“' | '”'))
+                .trim()
+                .to_string()
+        };
+        let parse_alias_targets = |raw: &str| -> Vec<String> {
+            let cleaned = strip_outer_quotes(raw);
+            let mut targets = Vec::new();
+            for part in split_re.split(&cleaned) {
+                let t = strip_outer_quotes(part);
+                if !t.is_empty() && t.split_whitespace().count() <= 5 {
+                    let tf = fold_text(&t);
+                    if !targets.iter().any(|x: &String| fold_text(x) == tf) {
+                        targets.push(t);
+                    }
+                }
+            }
+            targets
+        };
+        let push_alias_targets = |map: &mut HashMap<String, Vec<String>>, alias: &str, targets: &[String]| {
+            if alias.is_empty() || targets.is_empty() {
+                return;
+            }
+            let entry = map.entry(alias.to_string()).or_default();
+            for t in targets {
+                let tf = fold_text(t);
+                if !entry.iter().any(|existing| fold_text(existing) == tf) {
+                    entry.push(t.clone());
+                }
+            }
+        };
+        let is_kinship = |alias: &str| -> bool {
+            matches!(
+                alias,
+                "novia"
+                    | "novio"
+                    | "mama"
+                    | "papa"
+                    | "hermano"
+                    | "hermana"
+                    | "mejor amigo"
+                    | "mejor amiga"
+                    | "jefe"
+                    | "asesor"
+                    | "doctor"
+                    | "doctora"
+                    | "profe"
+                    | "profesor"
+            )
+        };
+
         let rel_rx = ALIAS_REL_RE.get_or_init(|| {
-            Regex::new(r"(?i)^(?:mi\s+)?(novia|novio|mam[aá]|pap[aá]|hermano|hermana|mejor\s+amig[oa]|jefe|asesor|doctor[a]?|profe(?:sor)?)\s+(?:es|se\s+llama)\s+(.+)$").unwrap()
+            Regex::new(r"(?i)^(?:mi\s+)?(novia|novio|mam[aá]|pap[aá]|hermano|hermana|mejor\s+amig[oa]|jefe|asesor|doctor[a]?|profe(?:sor)?)\s+(?:es|se\s+llama|en\s+whatsapp\s+(?:es|est[aá]\s+guardad[oa]\s+como|se\s+llama))\s+(.+)$").unwrap()
         });
         if let Some(c) = rel_rx.captures(&item.content) {
             let alias = fold_text(&c[1]);
-            let target = c[2].trim().trim_end_matches('.').trim().to_string();
-            if !alias.is_empty() && !target.is_empty() {
-                prefs.contact_aliases.entry(alias.clone()).or_insert_with(|| target.clone());
-                prefs.contact_aliases.entry(format!("mi {}", alias)).or_insert(target);
+            let targets = parse_alias_targets(&c[2]);
+            if !alias.is_empty() && !targets.is_empty() {
+                push_alias_targets(&mut prefs.contact_aliases, &alias, &targets);
+                push_alias_targets(&mut prefs.contact_aliases, &format!("mi {}", alias), &targets);
             }
         }
         let eq_rx = ALIAS_EQ_RE.get_or_init(|| {
-            Regex::new(r"(?i)^(?:el\s+alias\s+de\s+|alias\s+de\s+)?(.+?)\s+(?:en\s+whatsapp\s+es|es\s+el\s+contacto|su\s+contacto\s+es)\s+(.+)$").unwrap()
+            Regex::new(r"(?i)^(?:el\s+alias\s+de\s+|alias\s+de\s+)?(.+?)\s+(?:en\s+whatsapp\s+(?:es|est[aá]\s+guardad[oa]\s+como|se\s+llama)|es\s+el\s+contacto|su\s+contacto\s+es|es)\s+(.+)$").unwrap()
         });
-        if item.category == "contact" || item.key.starts_with("alias:") {
+        if item.category == "contact"
+            || item.key.starts_with("alias:")
+            || item.key.starts_with("whatsapp_")
+        {
             if let Some(c) = eq_rx.captures(&item.content) {
                 let lhs = fold_text(&c[1]);
-                let rhs = c[2].trim().trim_end_matches('.').trim().to_string();
-                let rhs_f = fold_text(&rhs);
+                let raw_rhs = strip_outer_quotes(&c[2]);
+                let rhs_f = fold_text(&raw_rhs);
                 let bad_lhs = lhs.contains("telefono") || lhs.contains("numero") || lhs.contains("cel");
                 let bad_rhs = rhs_f.starts_with("mi ")
                     || rhs_f.starts_with("de ")
                     || rhs_f.starts_with("un ")
                     || rhs_f.starts_with("una ")
-                    || rhs.chars().filter(|ch| ch.is_ascii_digit()).count() >= 7;
+                    || rhs_f.starts_with("el ")
+                    || rhs_f.starts_with("la ")
+                    || raw_rhs.chars().filter(|ch| ch.is_ascii_digit()).count() >= 7;
                 if !bad_lhs
                     && !bad_rhs
                     && !lhs.is_empty()
                     && lhs.split_whitespace().count() <= 3
-                    && !rhs.is_empty()
-                    && rhs.split_whitespace().count() <= 5
+                    && !raw_rhs.is_empty()
+                    && raw_rhs.split_whitespace().count() <= 6
                 {
-                    prefs.contact_aliases.entry(lhs).or_insert(rhs);
+                    let targets = parse_alias_targets(&raw_rhs);
+                    if !targets.is_empty() {
+                        push_alias_targets(&mut prefs.contact_aliases, &lhs, &targets);
+                        if is_kinship(&lhs) {
+                            push_alias_targets(&mut prefs.contact_aliases, &format!("mi {}", lhs), &targets);
+                        }
+                    }
                 }
             }
         }

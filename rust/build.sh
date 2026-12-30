@@ -16,5 +16,11 @@ for bin in sequoia-fetch sequoia-finder sequoia-comandos sequoia-pomo sequoia-lo
     chmod +x "$BIN_DIR/$bin"
 done
 
+SIGN_ID="$(security find-identity -v -p codesigning 2>/dev/null | sed -n 's/^[[:space:]]*[0-9]*) [0-9A-F]* "\(.*\)"/\1/p' | head -n 1 || true)"
+if [ -z "$SIGN_ID" ]; then
+    SIGN_ID="-"
+fi
+codesign --force --sign "$SIGN_ID" "$BIN_DIR/sequoia-ada" >/dev/null 2>&1 || codesign --force --sign - "$BIN_DIR/sequoia-ada" >/dev/null 2>&1 || true
+
 echo "✓ Installed Sequoia Rust binaries into $BIN_DIR:"
 ls -lh "$BIN_DIR"

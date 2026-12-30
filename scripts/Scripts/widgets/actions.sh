@@ -530,7 +530,7 @@ EOF
         }
 
         # Check 1: if the target chat is already open in WhatsApp, call immediately (no URL needed)
-        osascript -e 'tell application "WhatsApp" to activate' >/dev/null 2>&1 || true
+        open -a WhatsApp >/dev/null 2>&1 || true
         sleep 0.25
         if [ -n "$NAME" ] && "$ADA_BIN" wa-ax-call "$MODE" --dry-run --expect "$NAME" >/dev/null 2>&1; then
             "$ADA_BIN" wa-ax-call "$MODE" --expect "$NAME" >/dev/null 2>&1
@@ -547,51 +547,30 @@ EOF
                     "$ADA_BIN" wa-ax-call "$MODE" --expect "$NAME" >/dev/null 2>&1
                     exit $?
                 fi
-                # Dismiss any "Link no válido" alert before falling back to Cmd+F search
-                osascript >/dev/null 2>&1 <<'OSA'
-tell application "WhatsApp" to activate
-tell application "System Events"
-    tell process "WhatsApp"
-        key code 53
-        delay 0.15
-    end tell
-end tell
-OSA
+                # Dismiss any "Link no válido" alert before falling back to Cmd+F search (native CGEvent)
+                "$ADA_BIN" wa-ax-send dismiss-esc >/dev/null 2>&1 || true
             else
                 NEED_SEARCH=0
             fi
         fi
 
-        # Check 3: Cmd+F search fallback for $NAME
+        # Check 3: Cmd+F search fallback for $NAME via native CGEvent (no System Events prompt)
         if [ "$NEED_SEARCH" -eq 1 ] && [ -n "$NAME" ]; then
+            open -a WhatsApp >/dev/null 2>&1 || true
+            sleep 0.45
             printf '%s' "$NAME" | pbcopy
-            osascript >/dev/null 2>"$ERR_TMP" <<'OSA'
-tell application "WhatsApp" to activate
-delay 0.45
-tell application "System Events"
-    tell process "WhatsApp"
-        key code 53
-        delay 0.15
-        keystroke "f" using command down
-        delay 0.30
-        keystroke "a" using command down
-        delay 0.10
-        keystroke "v" using command down
-        delay 0.70
-        key code 125
-        delay 0.15
-        key code 36
-        delay 0.60
-    end tell
-end tell
-OSA
-            check_call_osa_err "$?"
+            "$ADA_BIN" wa-ax-send search-select >/dev/null 2>"$ERR_TMP"
+            rc="$?"
+            if [ "$rc" -ne 0 ]; then
+                cat "$ERR_TMP" >&2
+                exit "$rc"
+            fi
         fi
 
         # Safely locate and press the exact Voice/Video Call button via native macOS AXUIElement
         # (matches NavigationBar_CallButton / NavigationBar_VideoCallButton + localized labels;
         # exits 2 if Accessibility is missing, 3 if button cannot be reliably identified, never blind clicks).
-        osascript -e 'tell application "WhatsApp" to activate' >/dev/null 2>&1 || true
+        open -a WhatsApp >/dev/null 2>&1 || true
         sleep 0.35
         if [ -n "$NAME" ]; then
             "$ADA_BIN" wa-ax-call "$MODE" --expect "$NAME" >/dev/null 2>&1
@@ -612,6 +591,9 @@ OSA
         if [[ "$NORM_PHONE" =~ ^521[0-9]{10}$ ]]; then
             NORM_PHONE="52${NORM_PHONE:3}"
         fi
+        ADA_BIN="$BIN_DIR/sequoia-ada"
+        WA_LOG="$HOME/.cache/sequoia-ada/wa_action.log"
+        mkdir -p "$(dirname "$WA_LOG")" 2>/dev/null || true
         CLIP_TMP="$(mktemp -t ada_clip.XXXXXX)"
         ERR_TMP="$(mktemp -t ada_wa_err.XXXXXX)"
         pbpaste > "$CLIP_TMP" 2>/dev/null || true
@@ -627,6 +609,7 @@ OSA
         check_osascript_err() {
             local rc="$1"
             if [ "$rc" -ne 0 ]; then
+                cat "$ERR_TMP" >> "$WA_LOG" 2>/dev/null || true
                 if grep -qiE "1002|1719|assistive|not allowed to send keystrokes|accessibility|accesibilidad" "$ERR_TMP" 2>/dev/null; then
                     cat "$ERR_TMP" >&2
                     exit 2
@@ -636,7 +619,40 @@ OSA
             fi
         }
 
-        if [[ "$NORM_PHONE" =~ ^[0-9]+$ ]]; then
+        if [ -x "$ADA_BIN" ]; then
+            if [[ "$NORM_PHONE" =~ ^[0-9]+$ ]]; then
+                open "whatsapp://send?phone=$NORM_PHONE" >/dev/null 2>&1 || open -a WhatsApp >/dev/null 2>&1 || true
+                sleep 0.75
+                printf '%s' "$MSG" | pbcopy
+                "$ADA_BIN" wa-ax-send paste-enter >/dev/null 2>"$ERR_TMP"
+                rc="$?"
+                if [ "$rc" -ne 0 ]; then
+                    printf '[%s] wa-send-message paste-enter rc=%s name=%s\n' "$(date -Iseconds)" "$rc" "$NAME" >> "$WA_LOG" 2>/dev/null || true
+                    cat "$ERR_TMP" >&2
+                    exit "$rc"
+                fi
+            else
+                open -a WhatsApp >/dev/null 2>&1 || true
+                sleep 0.50
+                printf '%s' "$NAME" | pbcopy
+                "$ADA_BIN" wa-ax-send search-select >/dev/null 2>"$ERR_TMP"
+                rc="$?"
+                if [ "$rc" -ne 0 ]; then
+                    printf '[%s] wa-send-message search-select rc=%s name=%s\n' "$(date -Iseconds)" "$rc" "$NAME" >> "$WA_LOG" 2>/dev/null || true
+                    cat "$ERR_TMP" >&2
+                    exit "$rc"
+                fi
+                printf '%s' "$MSG" | pbcopy
+                sleep 0.15
+                "$ADA_BIN" wa-ax-send paste-enter >/dev/null 2>"$ERR_TMP"
+                rc="$?"
+                if [ "$rc" -ne 0 ]; then
+                    printf '[%s] wa-send-message paste-enter rc=%s name=%s\n' "$(date -Iseconds)" "$rc" "$NAME" >> "$WA_LOG" 2>/dev/null || true
+                    cat "$ERR_TMP" >&2
+                    exit "$rc"
+                fi
+            fi
+        elif [[ "$NORM_PHONE" =~ ^[0-9]+$ ]]; then
             open "whatsapp://send?phone=$NORM_PHONE" >/dev/null 2>&1 || open -a WhatsApp >/dev/null 2>&1 || true
             printf '%s' "$MSG" | pbcopy
             osascript >/dev/null 2>"$ERR_TMP" <<'OSA'

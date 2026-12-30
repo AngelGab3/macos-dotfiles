@@ -22,5 +22,7 @@
     <string>Ada necesita acceso al micrófono para escuchar la palabra de activación "Ada" y tus comandos de voz.</string>
     <key>NSSpeechRecognitionUsageDescription</key>
     <string>Ada utiliza el reconocimiento de voz local (es-MX) de macOS para entender tus comandos sin enviar audio a la nube.</string>
+    <key>NSAppleEventsUsageDescription</key>
+    <string>Ada necesita permiso de automatización ocasional para interactuar con aplicaciones de macOS como WhatsApp.</string>
 </dict>
 </plist>

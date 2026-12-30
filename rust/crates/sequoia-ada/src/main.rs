@@ -21,7 +21,7 @@ use serde_json::json;
 use std::env;
 use std::io::{self, IsTerminal, Read};
 use std::process;
-use wa_ax::run_wa_ax_call_cli;
+use wa_ax::{run_wa_ax_call_cli, run_wa_ax_send_cli};
 use worker::run_worker_loop;
 
 fn main() {
@@ -34,6 +34,7 @@ fn main() {
             "wa-draft" => process::exit(run_wa_draft_cli(&args[1..], &cfg)),
             "call-draft" => process::exit(run_call_draft_cli(&args[1..], &cfg)),
             "wa-ax-call" => process::exit(run_wa_ax_call_cli(&args[1..])),
+            "wa-ax-send" => process::exit(run_wa_ax_send_cli(&args[1..])),
             _ => {}
         }
     }
@@ -652,7 +653,7 @@ mod tests {
         // Learned L0 preferences extracted cleanly
         let prefs = resolve_l0_preferences(&cfg);
         assert_eq!(prefs.study_music.as_deref(), Some("lofi japonés"));
-        assert_eq!(prefs.contact_aliases.get("novia").map(|s| s.as_str()), Some("Rosh"));
+        assert_eq!(prefs.contact_aliases.get("novia"), Some(&vec!["Rosh".to_string()]));
         assert_eq!(prefs.default_bt.as_deref(), Some("Moto Buds"));
 
         // L0 -> L1 working memory ring buffer delta
@@ -1117,5 +1118,120 @@ mod tests {
                 assert_ne!(intent.action, "greeting", "should not match greeting: {}", non_greeting);
             }
         }
+    }
+
+    #[test]
+    fn test_multi_target_and_custom_contact_aliases() {
+        let dir = std::env::temp_dir().join(format!("ada_alias_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let mem_md = dir.join("memoria.md");
+        let mem_db = dir.join("memory.db");
+        let idx_path = dir.join("whatsapp_index.json");
+        let dis_path = dir.join("disambig.json");
+        let send_path = dir.join("pending_send.json");
+        let sess_path = dir.join("session.json");
+
+        let mut cfg = AdaConfig::default();
+        cfg.memory_path = mem_md.to_string_lossy().into_owned();
+        cfg.memory_db_path = Some(mem_db.to_string_lossy().into_owned());
+        cfg.whatsapp_index_cache_path = Some(idx_path.to_string_lossy().into_owned());
+        cfg.pending_disambig_path = Some(dis_path.to_string_lossy().into_owned());
+        cfg.whatsapp_pending_send_path = Some(send_path.to_string_lossy().into_owned());
+
+        add_memory(
+            &cfg,
+            AddMemoryOpts {
+                content: "Mamá en WhatsApp está guardada como 'Mamá <3'",
+                category: Some("contact"),
+                key: Some("whatsapp_mama"),
+                tags: None,
+                importance: None,
+                expires_at: None,
+                source: "test",
+            },
+        )
+        .unwrap();
+        add_memory(
+            &cfg,
+            AddMemoryOpts {
+                content: "Papá en WhatsApp es Citelum y AIMT",
+                category: Some("contact"),
+                key: Some("whatsapp_papa"),
+                tags: None,
+                importance: None,
+                expires_at: None,
+                source: "test",
+            },
+        )
+        .unwrap();
+        add_memory(
+            &cfg,
+            AddMemoryOpts {
+                content: "Monchis en WhatsApp es Diana Malvadina",
+                category: Some("contact"),
+                key: Some("whatsapp_monchis"),
+                tags: None,
+                importance: None,
+                expires_at: None,
+                source: "test",
+            },
+        )
+        .unwrap();
+
+        let prefs = resolve_l0_preferences(&cfg);
+        assert_eq!(prefs.contact_aliases.get("mama"), Some(&vec!["Mamá <3".to_string()]));
+        assert_eq!(prefs.contact_aliases.get("mi mama"), Some(&vec!["Mamá <3".to_string()]));
+        assert_eq!(
+            prefs.contact_aliases.get("papa"),
+            Some(&vec!["Citelum".to_string(), "AIMT".to_string()])
+        );
+        assert_eq!(
+            prefs.contact_aliases.get("mi papa"),
+            Some(&vec!["Citelum".to_string(), "AIMT".to_string()])
+        );
+        assert_eq!(
+            prefs.contact_aliases.get("monchis"),
+            Some(&vec!["Diana Malvadina".to_string()])
+        );
+
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() as i64;
+        fs::write(
+            &idx_path,
+            serde_json::json!({
+                "status": "ok",
+                "updated_at": now,
+                "chats": [
+                    {"pk": 395, "jid": "155525245309044@lid", "phone": "5212225791630", "name": "Mamá <3", "timestamp": now},
+                    {"pk": 380, "jid": "275204358029489@lid", "phone": "5212226160769", "name": "Citelum", "timestamp": now - 5},
+                    {"pk": 389, "jid": "150306742612088@lid", "phone": "5215559620743", "name": "AIMT", "timestamp": now - 10},
+                    {"pk": 399, "jid": "171588372680793@lid", "phone": "5212229651704", "name": "Diana Malvadina", "timestamp": now - 15}
+                ]
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        match resolve_wa_contact(&cfg, "Mamá", false) {
+            ContactLookup::Found(c, _) => assert_eq!(c.name, "Mamá <3"),
+            _ => panic!("expected Found(Mamá <3)"),
+        }
+        match resolve_wa_contact(&cfg, "Monchis", false) {
+            ContactLookup::Found(c, _) => assert_eq!(c.name, "Diana Malvadina"),
+            _ => panic!("expected Found(Diana Malvadina)"),
+        }
+        match resolve_wa_contact(&cfg, "Papá", false) {
+            ContactLookup::Ambiguous(cands) => {
+                let names: Vec<_> = cands.iter().map(|c| c.name.as_str()).collect();
+                assert_eq!(names, vec!["Citelum", "AIMT"]);
+            }
+            _ => panic!("expected Ambiguous([Citelum, AIMT])"),
+        }
+
+        let r = route_query("mándale un whatsapp a Papá diciendo hola", false, None, false, false, &cfg, &sess_path);
+        let disp = r["display_text"].as_str().unwrap_or("");
+        assert!(disp.contains("Citelum") && disp.contains("AIMT"), "expected disambig prompt for Papá, got: {}", disp);
+
+        let _ = fs::remove_dir_all(dir);
     }
 }

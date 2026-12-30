@@ -506,10 +506,12 @@ fn contact_hint_for_query(cfg: &AdaConfig, query: &str) -> String {
     }
     let mut hints: Vec<String> = Vec::new();
     let mut resolved_targets: Vec<String> = Vec::new();
-    for (alias, target) in &prefs.contact_aliases {
+    for (alias, targets) in &prefs.contact_aliases {
         if alias.len() >= 3 && qf.contains(alias.as_str()) {
-            hints.push(format!("alias '{}' -> {}", alias, target));
-            resolved_targets.push(fold_text(target));
+            hints.push(format!("alias '{}' -> {}", alias, targets.join(" / ")));
+            for t in targets {
+                resolved_targets.push(fold_text(t));
+            }
         }
     }
     for (who, tone) in &prefs.contact_tones {
@@ -969,9 +971,12 @@ fn score_wa_candidate(query_f: &str, name: &str, aliases: &[String], phone: &str
 pub fn resolve_wa_contact(cfg: &AdaConfig, raw_query: &str, force: bool) -> ContactLookup {
     let prefs = resolve_l0_preferences(cfg);
     let q_f_raw = fold_text(raw_query);
-    let effective_query = prefs
-        .contact_aliases
-        .get(&q_f_raw)
+    if q_f_raw.is_empty() {
+        return ContactLookup::NotFound;
+    }
+    let alias_targets: Option<&Vec<String>> = prefs.contact_aliases.get(&q_f_raw);
+    let effective_query = alias_targets
+        .and_then(|v| v.first())
         .map(|s| s.as_str())
         .unwrap_or(raw_query);
     let target_f = fold_text(effective_query);
@@ -980,6 +985,100 @@ pub fn resolve_wa_contact(cfg: &AdaConfig, raw_query: &str, force: bool) -> Cont
     }
 
     let data = fetch_wa_via_rust(cfg, 50, force);
+    let make_candidate = |c: &Value, cname: &str, cjid: &str| -> WaContactCandidate {
+        let mut cphone = c
+            .get("phone")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            .map(|s| s.to_string())
+            .unwrap_or_else(|| phone_from_jid(cjid));
+        if cphone.is_empty() {
+            if let Some(mp) = prefs.contact_phones.get(&fold_text(cname)) {
+                cphone = mp.clone();
+            } else if let Some(mp) = prefs.contact_phones.get(&target_f) {
+                cphone = mp.clone();
+            } else if let Some(targets) = alias_targets {
+                for t in targets {
+                    if let Some(mp) = prefs.contact_phones.get(&fold_text(t)) {
+                        cphone = mp.clone();
+                        break;
+                    }
+                }
+            }
+        }
+        let (av_path, av_data) = extract_avatar_pair(Some(c));
+        WaContactCandidate {
+            name: cname.to_string(),
+            jid: cjid.to_string(),
+            phone: cphone,
+            avatar_path: av_path,
+            avatar_data: av_data,
+        }
+    };
+
+    // Multi-target alias (e.g. "Papá" -> ["Citelum", "AIMT"]): pick best chat per target and disambiguate!
+    if let Some(targets) = alias_targets {
+        if targets.len() >= 2 {
+            let mut found_multi: Vec<(WaContactCandidate, Value)> = Vec::new();
+            if let Some(chats) = data.get("chats").and_then(|v| v.as_array()) {
+                for t in targets {
+                    let tf = fold_text(t);
+                    if tf.is_empty() {
+                        continue;
+                    }
+                    let mut best_match: Option<(i32, i64, WaContactCandidate, Value)> = None;
+                    for c in chats {
+                        let cname = c.get("name").and_then(|v| v.as_str()).unwrap_or("").trim();
+                        if cname.is_empty() {
+                            continue;
+                        }
+                        let cjid = c.get("jid").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                        let cand = make_candidate(c, cname, &cjid);
+                        let aliases: Vec<String> = c
+                            .get("aliases")
+                            .and_then(|v| v.as_array())
+                            .map(|a| a.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).collect())
+                            .unwrap_or_default();
+                        let sc = score_wa_candidate(&tf, cname, &aliases, &cand.phone, &cjid);
+                        if sc >= 60 {
+                            let ts = c.get("timestamp").and_then(|v| v.as_i64()).unwrap_or(0);
+                            let replace = match &best_match {
+                                None => true,
+                                Some((bsc, bts, _, _)) => (sc, ts) > (*bsc, *bts),
+                            };
+                            if replace {
+                                best_match = Some((sc, ts, cand, c.clone()));
+                            }
+                        }
+                    }
+                    if let Some((_, _, cand, val)) = best_match {
+                        let key = if !cand.jid.is_empty() {
+                            cand.jid.clone()
+                        } else {
+                            fold_text(&cand.name)
+                        };
+                        if !found_multi.iter().any(|(existing, _)| {
+                            let ek = if !existing.jid.is_empty() {
+                                existing.jid.clone()
+                            } else {
+                                fold_text(&existing.name)
+                            };
+                            ek == key
+                        }) {
+                            found_multi.push((cand, val));
+                        }
+                    }
+                }
+            }
+            if found_multi.len() >= 2 {
+                let cands: Vec<WaContactCandidate> = found_multi.into_iter().map(|(c, _)| c).collect();
+                return ContactLookup::Ambiguous(cands);
+            } else if let Some((cand, val)) = found_multi.into_iter().next() {
+                return ContactLookup::Found(cand, Some(val));
+            }
+        }
+    }
+
     let mut scored: Vec<(i32, i64, WaContactCandidate, Value)> = Vec::new();
     if let Some(chats) = data.get("chats").and_then(|v| v.as_array()) {
         for c in chats {
@@ -988,43 +1087,19 @@ pub fn resolve_wa_contact(cfg: &AdaConfig, raw_query: &str, force: bool) -> Cont
                 continue;
             }
             let cjid = c.get("jid").and_then(|v| v.as_str()).unwrap_or("").to_string();
-            let mut cphone = c
-                .get("phone")
-                .and_then(|v| v.as_str())
-                .filter(|s| !s.is_empty())
-                .map(|s| s.to_string())
-                .unwrap_or_else(|| phone_from_jid(&cjid));
-            if cphone.is_empty() {
-                if let Some(mp) = prefs.contact_phones.get(&fold_text(cname)) {
-                    cphone = mp.clone();
-                } else if let Some(mp) = prefs.contact_phones.get(&target_f) {
-                    cphone = mp.clone();
-                }
-            }
+            let cand = make_candidate(c, cname, &cjid);
             let aliases: Vec<String> = c
                 .get("aliases")
                 .and_then(|v| v.as_array())
                 .map(|a| a.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).collect())
                 .unwrap_or_default();
-            let mut sc = score_wa_candidate(&target_f, cname, &aliases, &cphone, &cjid);
+            let mut sc = score_wa_candidate(&target_f, cname, &aliases, &cand.phone, &cjid);
             if effective_query != raw_query {
-                sc = sc.max(score_wa_candidate(&q_f_raw, cname, &aliases, &cphone, &cjid));
+                sc = sc.max(score_wa_candidate(&q_f_raw, cname, &aliases, &cand.phone, &cjid));
             }
             if sc > 0 {
                 let ts = c.get("timestamp").and_then(|v| v.as_i64()).unwrap_or(0);
-                let (av_path, av_data) = extract_avatar_pair(Some(c));
-                scored.push((
-                    sc,
-                    ts,
-                    WaContactCandidate {
-                        name: cname.to_string(),
-                        jid: cjid,
-                        phone: cphone,
-                        avatar_path: av_path,
-                        avatar_data: av_data,
-                    },
-                    c.clone(),
-                ));
+                scored.push((sc, ts, cand, c.clone()));
             }
         }
     }
@@ -1523,12 +1598,27 @@ pub fn run_wa_draft_cli(args: &[String], cfg: &AdaConfig) -> i32 {
     }
     let prefs = resolve_l0_preferences(cfg);
     let to_f = fold_text(&to);
-    let eff_to = prefs.contact_aliases.get(&to_f).cloned().unwrap_or_else(|| to.clone());
-    let tone = prefs
+    let eff_to = prefs
+        .contact_aliases
+        .get(&to_f)
+        .and_then(|v| v.first())
+        .cloned()
+        .unwrap_or_else(|| to.clone());
+    let mut tone = prefs
         .contact_tones
         .get(&to_f)
         .or_else(|| prefs.contact_tones.get(&fold_text(&eff_to)))
         .cloned();
+    if tone.is_none() {
+        if let Some(targets) = prefs.contact_aliases.get(&to_f) {
+            for t in targets {
+                if let Some(tn) = prefs.contact_tones.get(&fold_text(t)) {
+                    tone = Some(tn.clone());
+                    break;
+                }
+            }
+        }
+    }
 
     let mut params = serde_json::Map::new();
     params.insert("name".to_string(), Value::String(to));
@@ -2751,8 +2841,22 @@ pub fn execute_level0(intent: &LocalIntent, cfg: &AdaConfig, session_path: &Path
                             // Try memory phones and macOS Contacts
                             let prefs = resolve_l0_preferences(cfg);
                             let qf = fold_text(&name_q);
-                            let eff = prefs.contact_aliases.get(&qf).cloned().unwrap_or_else(|| name_q.clone());
-                            if let Some(ph) = prefs.contact_phones.get(&qf).or_else(|| prefs.contact_phones.get(&fold_text(&eff))) {
+                            let eff = prefs
+                                .contact_aliases
+                                .get(&qf)
+                                .and_then(|v| v.first())
+                                .cloned()
+                                .unwrap_or_else(|| name_q.clone());
+                            let mem_phone = prefs
+                                .contact_phones
+                                .get(&qf)
+                                .or_else(|| prefs.contact_phones.get(&fold_text(&eff)))
+                                .or_else(|| {
+                                    prefs.contact_aliases.get(&qf).and_then(|targets| {
+                                        targets.iter().find_map(|t| prefs.contact_phones.get(&fold_text(t)))
+                                    })
+                                });
+                            if let Some(ph) = mem_phone {
                                 resolved_cand = Some(WaContactCandidate {
                                     name: eff,
                                     jid: String::new(),

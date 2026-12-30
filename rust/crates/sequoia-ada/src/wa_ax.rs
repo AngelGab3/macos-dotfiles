@@ -62,6 +62,104 @@ extern "C" {
     fn CFArrayGetValueAtIndex(the_array: CFArrayRef, idx: CFIndex) -> CFTypeRef;
 }
 
+#[link(name = "CoreGraphics", kind = "framework")]
+extern "C" {
+    fn CGEventCreateKeyboardEvent(
+        source: *const c_void,
+        virtual_key: u16,
+        key_down: bool,
+    ) -> CFTypeRef;
+    fn CGEventSetFlags(event: CFTypeRef, flags: u64);
+    fn CGEventPost(tap: u32, event: CFTypeRef);
+}
+
+const K_CG_HID_EVENT_TAP: u32 = 0;
+const K_CG_EVENT_FLAG_MASK_COMMAND: u64 = 0x0010_0000;
+
+const VK_A: u16 = 0;
+const VK_F: u16 = 3;
+const VK_V: u16 = 9;
+const VK_RETURN: u16 = 36;
+const VK_ESCAPE: u16 = 53;
+const VK_DOWN_ARROW: u16 = 125;
+
+fn post_key(vk: u16, cmd: bool) {
+    unsafe {
+        let down = CGEventCreateKeyboardEvent(ptr::null(), vk, true);
+        if !down.is_null() {
+            if cmd {
+                CGEventSetFlags(down, K_CG_EVENT_FLAG_MASK_COMMAND);
+            }
+            CGEventPost(K_CG_HID_EVENT_TAP, down);
+            CFRelease(down);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(15));
+        let up = CGEventCreateKeyboardEvent(ptr::null(), vk, false);
+        if !up.is_null() {
+            if cmd {
+                CGEventSetFlags(up, K_CG_EVENT_FLAG_MASK_COMMAND);
+            }
+            CGEventPost(K_CG_HID_EVENT_TAP, up);
+            CFRelease(up);
+        }
+    }
+}
+
+/// Native CoreGraphics keyboard helper for WhatsApp Desktop (no `System Events` required).
+///
+/// Subcommands:
+///   - `paste-enter`: Cmd+V, sleep 220ms, Return
+///   - `search-select`: Escape, Cmd+F, Cmd+A, Cmd+V, DownArrow, Return
+///   - `dismiss-esc`: Escape
+///   - `trust-check`: print `{"trusted": <bool>}` and return 0/2
+pub fn run_wa_ax_send_cli(args: &[String]) -> i32 {
+    let mode = args.first().map(|s| s.as_str()).unwrap_or("");
+    let trusted = unsafe { AXIsProcessTrusted() };
+    if mode == "trust-check" {
+        println!("{}", json!({ "trusted": trusted }));
+        return if trusted { 0 } else { 2 };
+    }
+    if !trusted {
+        println!("{}", json!({ "ok": false, "error": "accessibility_denied" }));
+        return 2;
+    }
+    match mode {
+        "paste-enter" => {
+            post_key(VK_V, true);
+            std::thread::sleep(std::time::Duration::from_millis(220));
+            post_key(VK_RETURN, false);
+            println!("{}", json!({ "ok": true, "mode": mode }));
+            0
+        }
+        "search-select" => {
+            post_key(VK_ESCAPE, false);
+            std::thread::sleep(std::time::Duration::from_millis(120));
+            post_key(VK_F, true);
+            std::thread::sleep(std::time::Duration::from_millis(280));
+            post_key(VK_A, true);
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            post_key(VK_V, true);
+            std::thread::sleep(std::time::Duration::from_millis(650));
+            post_key(VK_DOWN_ARROW, false);
+            std::thread::sleep(std::time::Duration::from_millis(150));
+            post_key(VK_RETURN, false);
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            println!("{}", json!({ "ok": true, "mode": mode }));
+            0
+        }
+        "dismiss-esc" => {
+            post_key(VK_ESCAPE, false);
+            std::thread::sleep(std::time::Duration::from_millis(150));
+            println!("{}", json!({ "ok": true, "mode": mode }));
+            0
+        }
+        _ => {
+            println!("{}", json!({ "ok": false, "error": "unknown_mode" }));
+            1
+        }
+    }
+}
+
 struct CfOwned(CFTypeRef);
 
 impl CfOwned {
