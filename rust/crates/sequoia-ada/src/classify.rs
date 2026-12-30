@@ -916,6 +916,24 @@ pub fn match_level0(text: &str) -> Option<LocalIntent> {
         return Some(LocalIntent::empty("open_piano"));
     }
 
+    // 0d. Instant pure standalone greetings / check-ins (strict full-string match)
+    if Regex::new(
+        r"^(?:hola|holi|hey|ey|que\s+tal|que\s+onda|buenos\s+dias|buen\s+dia|buenas\s+tardes|buenas\s+noches|buenas)(?:\s+ada)?$",
+    )
+    .unwrap()
+    .is_match(&f_clean)
+    {
+        return Some(LocalIntent::with_str("greeting", "kind", "hello"));
+    }
+    if Regex::new(
+        r"^(?:(?:hola|hey|buenas)\s+)?(?:como\s+estas|como\s+andas|como\s+te\s+va|que\s+tal\s+estas)(?:\s+ada)?$",
+    )
+    .unwrap()
+    .is_match(&f_clean)
+    {
+        return Some(LocalIntent::with_str("greeting", "kind", "how_are_you"));
+    }
+
     let agentic_guard = re(
         &AGENTIC_GUARD,
         r"\b(?:por\s+que|porque|como\s+funciona|explica|explicame|resumen|resume|calendario|agenda|reunion|reuniones|evento|eventos|notion|drive|correo|email|obsidian|documento|archivo|codigo|script|python|swift|rust|git|commit|analiza|investiga|compara|traduce|escribe|redacta|calcula|demuestra|modo\s+profundo|profundiza|neon|orquestador)\b",

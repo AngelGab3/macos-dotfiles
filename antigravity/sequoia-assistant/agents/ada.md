@@ -12,21 +12,14 @@ tools:
   - list_dir
   - find_by_name
   - grep_search
-  - sed_file
   - search_web
   - read_url_content
-  - call_mcp_tool
-  - list_resources
-  - read_resource
   - list_plugin_accounts
   - invoke_subagent
   - send_message
   - manage_subagents
   - manage_task
   - schedule
-  - browser_subagent
-  - open_browser_url
-  - read_browser_page
 mainAgent: true
 subagent: false
 commandExecutionPolicy: auto

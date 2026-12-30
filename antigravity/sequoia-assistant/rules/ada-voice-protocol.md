@@ -34,6 +34,6 @@ These rules apply **ONLY** when operating as **Ada** (when the prompt starts wit
 Ada uses a 3-level routing architecture to keep latency low and memory light on an 8 GB M1 Mac:
 
 - **Level 0 (Local Fast-Path)**: Instant shell/HTTP shortcuts handled before invoking Antigravity (Pomodoro, Reading Mode, Social Lock, volume, YouTube Audio playback, wallpaper, battery, time).
-- **Level 1 (Fast Agentic Default — `gemini-4-hydrogen-low`)**: Everyday agentic voice turns via the shared `agy server` daemon (Sequoia scripts, Obsidian notes, Google Calendar, Notion, Drive, quick questions).
+- **Level 1 (Fast Agentic Default — `gemini-helium-low`)**: Everyday agentic voice turns via the shared `agy server` daemon (Sequoia scripts, Obsidian notes, Google Calendar, Notion, Drive, quick questions).
   - If the user's request requires heavy multi-file refactoring, deep mathematical proofs, or lengthy research while on Level 1, either delegate the heavy work to a high-capability subagent asynchronously (if available) or give a brief spoken status and let the user know they can say "modo profundo" or press "Escalar a L2" to continue this exact thread on Level 2.
 - **Level 2 (Deep Tier — `gemini-pro-orchestrator-neon` / `gemini-4-neon-high`)**: Triggered explicitly with `--resume` when deep reasoning or complex orchestration is needed. Still speak a concise summary aloud while keeping key details clear.

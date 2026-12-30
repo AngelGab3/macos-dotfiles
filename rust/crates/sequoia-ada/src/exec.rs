@@ -107,10 +107,14 @@ pub struct AdaConfig {
     pub pending_call_path: Option<String>,
     #[serde(default)]
     pub pending_disambig_path: Option<String>,
+    #[serde(default = "default_true")]
+    pub github_watch_enabled: bool,
+    #[serde(default = "default_gh_poll_secs")]
+    pub github_poll_seconds: u64,
 }
 
 fn default_l1_model() -> String {
-    "gemini-4-hydrogen-low".to_string()
+    "gemini-helium-low".to_string()
 }
 fn default_l2_model() -> String {
     "gemini-pro-orchestrator-neon".to_string()
@@ -138,6 +142,9 @@ fn default_agy_bin() -> String {
 }
 fn default_true() -> bool {
     true
+}
+fn default_gh_poll_secs() -> u64 {
+    60
 }
 fn default_call_channel() -> String {
     "whatsapp".to_string()
@@ -181,6 +188,8 @@ impl Default for AdaConfig {
             focus_mode_path: None,
             pending_call_path: None,
             pending_disambig_path: None,
+            github_watch_enabled: true,
+            github_poll_seconds: default_gh_poll_secs(),
         }
     }
 }
@@ -1628,6 +1637,21 @@ pub fn execute_level0(intent: &LocalIntent, cfg: &AdaConfig, session_path: &Path
             trigger_async_consolidation(cfg);
             clear_session(session_path);
             Ok("Listo, empezamos una conversación nueva.".to_string())
+        }
+        "greeting" => {
+            if p_str("kind") == "how_are_you" {
+                Ok("Muy bien, gracias por preguntar. ¿En qué te ayudo hoy?".to_string())
+            } else {
+                let h = Local::now().hour();
+                let msg = if h < 12 {
+                    "¡Hola, buenos días! Aquí estoy, ¿en qué te ayudo?"
+                } else if h < 19 {
+                    "¡Hola! Aquí estoy, ¿en qué te ayudo?"
+                } else {
+                    "¡Hola, buenas noches! Aquí estoy, ¿en qué te ayudo?"
+                };
+                Ok(msg.to_string())
+            }
         }
         "time_now" => {
             let now = Local::now();
@@ -3148,7 +3172,10 @@ pub fn route_query(
         if let Some(local_intent) = match_any_l0_intent(&cleaned, cfg) {
             match execute_level0(&local_intent, cfg, session_path) {
                 Ok(reply) => {
-                    if !matches!(local_intent.action.as_str(), "time_now" | "date_now" | "battery_status") {
+                    if !matches!(
+                        local_intent.action.as_str(),
+                        "time_now" | "date_now" | "battery_status" | "greeting"
+                    ) {
                         record_l0_action(cfg, &local_intent.action, &reply);
                     }
                     let spoken = sanitize_for_speech(&reply, cfg.max_spoken_chars);
@@ -3224,9 +3251,13 @@ pub fn route_query(
         use_agent,
     );
 
-    if !ok && conv_id.is_some() {
-        let low = err.to_lowercase();
-        if low.contains("not found") || low.contains("resume") || low.contains("conversation") {
+    let err_low = err.to_lowercase();
+    let is_registry_err = err_low.contains("not found in registry")
+        || err_low.contains("failed to construct executor")
+        || err_low.contains("unknown component");
+
+    if !ok && conv_id.is_some() && !is_registry_err {
+        if err_low.contains("not found") || err_low.contains("resume") || err_low.contains("conversation") {
             clear_session(session_path);
             conv_id = None;
             (ok, data, err) =
@@ -3234,7 +3265,11 @@ pub fn route_query(
         }
     }
 
-    if !ok && err.to_lowercase().contains("agent") {
+    let retry_low = err.to_lowercase();
+    let retry_is_registry = retry_low.contains("not found in registry")
+        || retry_low.contains("failed to construct executor")
+        || retry_low.contains("unknown component");
+    if !ok && (retry_low.contains("agent") || retry_is_registry) {
         use_agent = false;
         (ok, data, err) = invoke_agy(
             &prompt_to_send,

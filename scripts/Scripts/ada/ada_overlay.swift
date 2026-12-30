@@ -2,6 +2,7 @@ import AppKit
 import AVFoundation
 import Foundation
 import Speech
+import UserNotifications
 
 // MARK: - Constants & Distributed IPC
 
@@ -279,7 +280,391 @@ struct WakeWordDetector {
     }
 }
 
-// MARK: - Spanish Neural TTS (edge-tts with offline Apple local fallback)
+// MARK: - Streaming Sentence Chunker & Speech Sanitizer
+
+struct AdaSentenceChunker {
+    static let defaultMaxChars: Int = 650
+    private static let minChunkChars: Int = 14
+    private static let firstClauseTriggerChars: Int = 95
+    private static let firstClauseMinChars: Int = 60
+
+    private static let abbreviations: Set<String> = [
+        "dr", "dra", "sr", "sra", "srta", "ing", "lic", "prof",
+        "etc", "ej", "num", "núm", "tel", "vs", "fig", "cap",
+        "vol", "p", "pp", "a", "m", "s", "u", "no", "dept", "av", "st", "mr", "mrs", "ms"
+    ]
+
+    let maxChars: Int
+    private var emittedRawUTF16End: Int = 0
+    private var lastRawText: String = ""
+    private var totalSpokenChars: Int = 0
+    private var capped: Bool = false
+    private(set) var emittedAny: Bool = false
+    private var emittedNormalized: [String] = []
+
+    init(maxChars: Int = AdaSentenceChunker.defaultMaxChars) {
+        self.maxChars = maxChars
+    }
+
+    mutating func reset() {
+        emittedRawUTF16End = 0
+        lastRawText = ""
+        totalSpokenChars = 0
+        capped = false
+        emittedAny = false
+        emittedNormalized.removeAll()
+    }
+
+    private static func regexReplace(_ text: String, pattern: String, template: String, options: NSRegularExpression.Options = []) -> String {
+        guard let re = try? NSRegularExpression(pattern: pattern, options: options) else { return text }
+        let range = NSRange(location: 0, length: (text as NSString).length)
+        return re.stringByReplacingMatches(in: text, options: [], range: range, withTemplate: template)
+    }
+
+    static func sanitizeForSpeech(_ raw: String) -> String {
+        guard !raw.isEmpty else { return "" }
+        var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !s.isEmpty else { return "" }
+
+        // Fenced code blocks
+        s = regexReplace(s, pattern: "```[\\s\\S]*?```", template: " Código en pantalla. ")
+        // Markdown links [label](url) -> label
+        s = regexReplace(s, pattern: "\\[([^\\]]+)\\]\\((?:https?://|file://)[^)]+\\)", template: "$1")
+        // Raw URLs (preserve trailing sentence punctuation)
+        s = regexReplace(s, pattern: "https?://[^\\s)\\]>]*[^\\s)\\]>.,;:!?]", template: "el enlace en pantalla")
+        s = regexReplace(s, pattern: "file://[^\\s)\\]>]*[^\\s)\\]>.,;:!?]", template: "el archivo en pantalla")
+        s = regexReplace(s, pattern: "(?:^|(?<=\\s))(?:/Users/[^\\s.,;:!?)]+|~/[^\\s/]+/[^\\s.,;:!?)]+)", template: "el archivo en pantalla")
+        // Markdown table separator lines and pipe delimiters
+        s = regexReplace(s, pattern: "^\\s*\\|?[\\s:\\-]+\\|[\\s:\\-|]*$", template: "", options: [.anchorsMatchLines])
+        s = regexReplace(s, pattern: "\\s*\\|\\s*", template: ", ")
+        // Headings, blockquotes, list markers
+        s = regexReplace(s, pattern: "^\\s{0,3}#{1,6}\\s+", template: "", options: [.anchorsMatchLines])
+        s = regexReplace(s, pattern: "^\\s*>\\s?", template: "", options: [.anchorsMatchLines])
+        s = regexReplace(s, pattern: "^\\s*[-*•+]\\s+", template: "", options: [.anchorsMatchLines])
+        s = regexReplace(s, pattern: "^\\s*\\d+\\.\\s+", template: "", options: [.anchorsMatchLines])
+        // Inline markdown
+        s = regexReplace(s, pattern: "`([^`]+)`", template: "$1")
+        s = regexReplace(s, pattern: "\\*\\*([^*]+)\\*\\*", template: "$1")
+        s = regexReplace(s, pattern: "__([^_]+)__", template: "$1")
+        s = regexReplace(s, pattern: "(?<!\\w)\\*([^*]+)\\*(?!\\w)", template: "$1")
+        s = regexReplace(s, pattern: "(?<!\\w)_([^_]+)_(?!\\w)", template: "$1")
+        s = regexReplace(s, pattern: "~~([^~]+)~~", template: "$1")
+        // Collapse newlines into natural pauses
+        s = regexReplace(s, pattern: "\\n{2,}", template: ". ")
+        s = regexReplace(s, pattern: "\\n", template: ". ")
+        s = regexReplace(s, pattern: "([.!?])\\s*\\.", template: "$1")
+        s = regexReplace(s, pattern: ",\\s*,+", template: ",")
+        s = regexReplace(s, pattern: "\\s+", template: " ")
+        s = s.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ",;")))
+        return s
+    }
+
+    private static func normalizeForComparison(_ text: String) -> String {
+        let folded = text.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "es_MX"))
+        let cleaned = regexReplace(folded, pattern: "[^a-z0-9\\s]+", template: " ")
+        return regexReplace(cleaned, pattern: "\\s+", template: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func isWhitespace(_ ch: unichar) -> Bool {
+        return ch == 0x20 || ch == 0x09 || ch == 0x0A || ch == 0x0D
+    }
+
+    private static func isDigit(_ ch: unichar) -> Bool {
+        return ch >= 0x30 && ch <= 0x39
+    }
+
+    private static func isLetter(_ ch: unichar) -> Bool {
+        if let scalar = UnicodeScalar(ch) {
+            return CharacterSet.letters.contains(scalar)
+        }
+        return false
+    }
+
+    private static func shouldSkipDotSplit(ns: NSString, dotIdx: Int) -> Bool {
+        let len = ns.length
+        // Ellipses (".." or "...")
+        if dotIdx > 0 && ns.character(at: dotIdx - 1) == 0x2E { return true }
+        if dotIdx + 1 < len && ns.character(at: dotIdx + 1) == 0x2E { return true }
+        // Decimal ("3.5")
+        if dotIdx > 0 && dotIdx + 1 < len && isDigit(ns.character(at: dotIdx - 1)) && isDigit(ns.character(at: dotIdx + 1)) {
+            return true
+        }
+        // Extract preceding token
+        var start = dotIdx
+        while start > 0 {
+            let c = ns.character(at: start - 1)
+            if isLetter(c) || isDigit(c) {
+                start -= 1
+            } else {
+                break
+            }
+        }
+        let tokenLen = dotIdx - start
+        if tokenLen == 0 { return false }
+        let token = ns.substring(with: NSRange(location: start, length: tokenLen)).lowercased()
+        // Pure digits like "1." or "2."
+        if token.allSatisfy({ $0.isASCII && $0.isNumber }) { return true }
+        // Single-letter initial like "J."
+        if token.count == 1 && token.unicodeScalars.allSatisfy({ CharacterSet.letters.contains($0) }) {
+            return true
+        }
+        // Common abbreviations
+        if abbreviations.contains(token) { return true }
+        return false
+    }
+
+    /// Returns the UTF-16 index right after the boundary (end of sentence/paragraph, excluding trailing spaces).
+    private static func findNextSentenceBoundary(in ns: NSString, from start: Int, allowFirstClauseSplit: Bool) -> (end: Int, consumeTo: Int)? {
+        let len = ns.length
+        var i = start
+        while i < len {
+            let c = ns.character(at: i)
+            // Paragraph break "\n\n"
+            if c == 0x0A && i + 1 < len && ns.character(at: i + 1) == 0x0A {
+                var consume = i + 2
+                while consume < len && isWhitespace(ns.character(at: consume)) {
+                    consume += 1
+                }
+                let rawSlice = ns.substring(with: NSRange(location: start, length: i - start))
+                if sanitizeForSpeech(rawSlice).count >= minChunkChars {
+                    return (i, consume)
+                }
+                i = consume
+                continue
+            }
+            // Sentence terminator (. ! ?) followed by whitespace
+            if c == 0x2E || c == 0x21 || c == 0x3F {
+                if c == 0x2E && shouldSkipDotSplit(ns: ns, dotIdx: i) {
+                    i += 1
+                    continue
+                }
+                // Consume any closing quotes/parens immediately after punctuation
+                var end = i + 1
+                while end < len {
+                    let nc = ns.character(at: end)
+                    if nc == 0x22 || nc == 0x27 || nc == 0x29 || nc == 0x5D || nc == 0x00BB || nc == 0x201D {
+                        end += 1
+                    } else {
+                        break
+                    }
+                }
+                if end < len && isWhitespace(ns.character(at: end)) {
+                    var consume = end + 1
+                    while consume < len && isWhitespace(ns.character(at: consume)) {
+                        consume += 1
+                    }
+                    let rawSlice = ns.substring(with: NSRange(location: start, length: end - start))
+                    if sanitizeForSpeech(rawSlice).count >= minChunkChars {
+                        return (end, consume)
+                    }
+                }
+            }
+            i += 1
+        }
+
+        // Fast first-sentence clause fallback for very long opening sentences
+        if allowFirstClauseSplit && (len - start) >= firstClauseTriggerChars {
+            var k = start + firstClauseMinChars
+            while k < len {
+                let c = ns.character(at: k)
+                if (c == 0x2C || c == 0x3B || c == 0x3A) && k + 1 < len && isWhitespace(ns.character(at: k + 1)) {
+                    // Skip colons inside URLs like "https://"
+                    if c == 0x3A && k + 1 < len && ns.character(at: k + 1) == 0x2F {
+                        k += 1
+                        continue
+                    }
+                    let end = k + 1
+                    var consume = end + 1
+                    while consume < len && isWhitespace(ns.character(at: consume)) {
+                        consume += 1
+                    }
+                    let rawSlice = ns.substring(with: NSRange(location: start, length: end - start))
+                    if sanitizeForSpeech(rawSlice).count >= firstClauseMinChars {
+                        return (end, consume)
+                    }
+                }
+                k += 1
+            }
+        }
+        return nil
+    }
+
+    private static func hasUnclosedCodeFence(_ text: String) -> Bool {
+        var count = 0
+        var searchRange = text.startIndex..<text.endIndex
+        while let r = text.range(of: "```", options: [], range: searchRange) {
+            count += 1
+            searchRange = r.upperBound..<text.endIndex
+        }
+        return (count % 2) == 1
+    }
+
+    private mutating func applyCapAndRecord(_ chunk: String) -> String? {
+        let clean = chunk.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty, !capped else { return nil }
+
+        let limit = maxChars > 40 ? (maxChars - 30) : maxChars
+        let projected = totalSpokenChars + (totalSpokenChars > 0 ? 1 : 0) + clean.count
+        if maxChars > 40 && projected > limit {
+            let remaining = max(0, limit - totalSpokenChars - (totalSpokenChars > 0 ? 1 : 0))
+            capped = true
+            let suffix = "Te dejé el resto en pantalla."
+            if remaining >= 18 {
+                let prefix = String(clean.prefix(remaining))
+                let cut: String
+                if let dot = prefix.range(of: ". ", options: .backwards), prefix.distance(from: prefix.startIndex, to: dot.lowerBound) > remaining / 2 {
+                    cut = String(prefix[..<dot.lowerBound]) + "."
+                } else if let q = prefix.range(of: "? ", options: .backwards), prefix.distance(from: prefix.startIndex, to: q.lowerBound) > remaining / 2 {
+                    cut = String(prefix[..<q.lowerBound]) + "?"
+                } else if let ex = prefix.range(of: "! ", options: .backwards), prefix.distance(from: prefix.startIndex, to: ex.lowerBound) > remaining / 2 {
+                    cut = String(prefix[..<ex.lowerBound]) + "!"
+                } else if let sp = prefix.range(of: " ", options: .backwards) {
+                    cut = String(prefix[..<sp.lowerBound]).trimmingCharacters(in: CharacterSet(charactersIn: ",;:")) + "."
+                } else {
+                    cut = prefix.trimmingCharacters(in: CharacterSet(charactersIn: ",;:")) + "."
+                }
+                let finalChunk = "\(cut) \(suffix)"
+                totalSpokenChars += finalChunk.count
+                emittedAny = true
+                emittedNormalized.append(Self.normalizeForComparison(finalChunk))
+                return finalChunk
+            } else {
+                totalSpokenChars += suffix.count
+                emittedAny = true
+                emittedNormalized.append(Self.normalizeForComparison(suffix))
+                return suffix
+            }
+        }
+
+        totalSpokenChars = projected
+        emittedAny = true
+        emittedNormalized.append(Self.normalizeForComparison(clean))
+        return clean
+    }
+
+    mutating func feedDelta(_ accumulatedRaw: String) -> [String] {
+        guard !capped else { return [] }
+        if !lastRawText.isEmpty && !accumulatedRaw.hasPrefix(lastRawText) {
+            if !emittedAny {
+                emittedRawUTF16End = 0
+            } else {
+                return []
+            }
+        }
+        lastRawText = accumulatedRaw
+
+        if Self.hasUnclosedCodeFence(accumulatedRaw) {
+            return []
+        }
+
+        let ns = accumulatedRaw as NSString
+        guard emittedRawUTF16End < ns.length else { return [] }
+
+        var out: [String] = []
+        while emittedRawUTF16End < ns.length && !capped {
+            guard let boundary = Self.findNextSentenceBoundary(
+                in: ns,
+                from: emittedRawUTF16End,
+                allowFirstClauseSplit: !emittedAny
+            ) else {
+                break
+            }
+            let rawSlice = ns.substring(with: NSRange(location: emittedRawUTF16End, length: boundary.end - emittedRawUTF16End))
+            emittedRawUTF16End = boundary.consumeTo
+            let sanitized = Self.sanitizeForSpeech(rawSlice)
+            if !sanitized.isEmpty, let cappedChunk = applyCapAndRecord(sanitized) {
+                out.append(cappedChunk)
+            }
+        }
+        return out
+    }
+
+    mutating func finish(finalDisplayText: String, fallbackSpokenText: String) -> [String] {
+        guard !capped else { return [] }
+
+        if !emittedAny {
+            let source = fallbackSpokenText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                ? Self.sanitizeForSpeech(finalDisplayText)
+                : fallbackSpokenText.trimmingCharacters(in: .whitespacesAndNewlines)
+            var out: [String] = []
+            for sentence in Self.splitSentences(source) {
+                if let cappedChunk = applyCapAndRecord(sentence) {
+                    out.append(cappedChunk)
+                }
+            }
+            return out
+        }
+
+        if finalDisplayText.hasPrefix(lastRawText) {
+            var out = feedDelta(finalDisplayText)
+            let ns = finalDisplayText as NSString
+            if !capped && emittedRawUTF16End < ns.length {
+                let tailRaw = ns.substring(from: emittedRawUTF16End)
+                emittedRawUTF16End = ns.length
+                let sanitized = Self.sanitizeForSpeech(tailRaw)
+                if !sanitized.isEmpty, let cappedChunk = applyCapAndRecord(sanitized) {
+                    out.append(cappedChunk)
+                }
+            }
+            return out
+        }
+
+        // Multi-step tool turn where result.response diverged from interim streamed deltas.
+        let fallbackClean = fallbackSpokenText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? Self.sanitizeForSpeech(finalDisplayText)
+            : Self.sanitizeForSpeech(fallbackSpokenText)
+        let normFallback = Self.normalizeForComparison(fallbackClean)
+        let normEmitted = emittedNormalized.joined(separator: " ")
+        if normFallback.isEmpty || normEmitted.contains(normFallback) {
+            return []
+        }
+        var out: [String] = []
+        for sentence in Self.splitSentences(fallbackClean) {
+            if let cappedChunk = applyCapAndRecord(sentence) {
+                out.append(cappedChunk)
+            }
+        }
+        return out
+    }
+
+    static func splitSentences(_ text: String) -> [String] {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+        let ns = trimmed as NSString
+        var rawChunks: [String] = []
+        var cursor = 0
+        while cursor < ns.length {
+            guard let boundary = findNextSentenceBoundary(in: ns, from: cursor, allowFirstClauseSplit: false) else {
+                let tail = ns.substring(from: cursor).trimmingCharacters(in: .whitespacesAndNewlines)
+                if !tail.isEmpty {
+                    rawChunks.append(tail)
+                }
+                break
+            }
+            let part = ns.substring(with: NSRange(location: cursor, length: boundary.end - cursor))
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if !part.isEmpty {
+                rawChunks.append(part)
+            }
+            cursor = boundary.consumeTo
+        }
+        if rawChunks.count <= 1 {
+            return rawChunks
+        }
+        // Merge any tiny trailing fragment (< minChunkChars) into the previous chunk.
+        var merged: [String] = []
+        for chunk in rawChunks {
+            if chunk.count < minChunkChars, let last = merged.popLast() {
+                merged.append("\(last) \(chunk)")
+            } else {
+                merged.append(chunk)
+            }
+        }
+        return merged
+    }
+}
+
+// MARK: - Spanish Neural TTS (persistent streaming edge-tts worker with offline Apple fallback)
 
 final class AdaSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegate, @unchecked Sendable {
     private let synth = AVSpeechSynthesizer()
@@ -287,9 +672,28 @@ final class AdaSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDele
     private var audioPlayer: AVAudioPlayer?
     private var currentTempFile: URL?
     private let ttsQueue = DispatchQueue(label: "com.sequoia.ada.tts", qos: .userInitiated)
-    private let procLock = NSLock()
-    private var activeProcess: Process?
+
+    // Persistent worker state (protected by workerLock)
+    private let workerLock = NSLock()
+    private var workerProcess: Process?
+    private var workerStdin: FileHandle?
+    private var workerStdout: FileHandle?
+    private var workerBuffer = Data()
+    private var workerReady = false
+    private var isShuttingDown = false
+    private var respawnAttempts = 0
+    private var respawnWorkItem: DispatchWorkItem?
+
+    // Main-thread streaming playback queue state
     private var speakToken: UInt64 = 0
+    private var streamActive: Bool = false
+    private var streamFinished: Bool = true
+    private var nextEnqueueSeq: Int = 0
+    private var nextPlaySeq: Int = 0
+    private var chunkTexts: [Int: String] = [:]
+    private var readyFiles: [Int: URL] = [:]
+    private var failedSeqs: Set<Int> = []
+    private var isUsingAppleForSession: Bool = false
 
     var onSpeakingChanged: ((Bool) -> Void)?
     var enabled: Bool = true
@@ -297,19 +701,255 @@ final class AdaSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDele
     var speechRate: Double = kDefaultSpeechRate
     private(set) var isSpeaking: Bool = false
 
+    private var workerScriptPath: String {
+        (NSHomeDirectory() as NSString).appendingPathComponent("Scripts/ada/ada_tts_worker.py")
+    }
+
     override init() {
         super.init()
         synth.delegate = self
     }
 
-    private func findEdgeTTSBinary() -> String? {
-        let candidates = [
+    private func resolveEdgePythonBinary() -> String? {
+        let fm = FileManager.default
+        let edgeCandidates = [
             (NSHomeDirectory() as NSString).appendingPathComponent(".local/bin/edge-tts"),
             "/opt/homebrew/bin/edge-tts",
             "/usr/local/bin/edge-tts"
         ]
-        let fm = FileManager.default
-        return candidates.first { fm.isExecutableFile(atPath: $0) }
+        for bin in edgeCandidates where fm.isReadableFile(atPath: bin) {
+            if let data = try? Data(contentsOf: URL(fileURLWithPath: bin)),
+               let content = String(data: data.prefix(256), encoding: .utf8),
+               let firstLine = content.components(separatedBy: .newlines).first,
+               firstLine.hasPrefix("#!") {
+                let shebang = String(firstLine.dropFirst(2)).trimmingCharacters(in: .whitespaces)
+                let candidate = shebang.components(separatedBy: " ").first ?? ""
+                if !candidate.isEmpty && fm.isExecutableFile(atPath: candidate) {
+                    return candidate
+                }
+            }
+        }
+        let fallback = (NSHomeDirectory() as NSString).appendingPathComponent(".local/share/uv/tools/edge-tts/bin/python")
+        if fm.isExecutableFile(atPath: fallback) {
+            return fallback
+        }
+        return nil
+    }
+
+    func startWorker() {
+        ttsQueue.async { [weak self] in
+            guard let self = self else { return }
+            self.workerLock.lock()
+            self.isShuttingDown = false
+            self.respawnAttempts = 0
+            self.ensureWorkerLocked()
+            self.workerLock.unlock()
+        }
+    }
+
+    func shutdown() {
+        workerLock.lock()
+        isShuttingDown = true
+        respawnWorkItem?.cancel()
+        respawnWorkItem = nil
+        if let inp = workerStdin, let data = try? JSONSerialization.data(withJSONObject: ["cmd": "quit"]) {
+            var line = data
+            line.append(0x0A)
+            try? inp.write(contentsOf: line)
+        }
+        killWorkerLocked()
+        workerLock.unlock()
+    }
+
+    private func killWorkerLocked() {
+        let proc = workerProcess
+        let out = workerStdout
+        let inp = workerStdin
+        workerProcess = nil
+        workerStdout = nil
+        workerStdin = nil
+        workerReady = false
+        workerBuffer.removeAll(keepingCapacity: false)
+
+        out?.readabilityHandler = nil
+        try? inp?.close()
+        if let p = proc, p.isRunning {
+            p.terminate()
+        }
+    }
+
+    @discardableResult
+    private func ensureWorkerLocked() -> Bool {
+        if let p = workerProcess, p.isRunning {
+            return true
+        }
+        killWorkerLocked()
+        guard !isShuttingDown else { return false }
+
+        let scriptPath = workerScriptPath
+        guard FileManager.default.isReadableFile(atPath: scriptPath),
+              let pythonBin = resolveEdgePythonBinary() else {
+            adaLog("tts-worker unavailable (python or ada_tts_worker.py missing)")
+            return false
+        }
+
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: pythonBin)
+        proc.arguments = ["-u", scriptPath]
+
+        var env = ProcessInfo.processInfo.environment
+        let extra = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:\(NSHomeDirectory())/.local/bin"
+        env["PATH"] = extra + ":" + (env["PATH"] ?? "")
+        proc.environment = env
+
+        let inPipe = Pipe()
+        let outPipe = Pipe()
+        proc.standardInput = inPipe
+        proc.standardOutput = outPipe
+        proc.standardError = FileHandle.nullDevice
+
+        do {
+            try proc.run()
+        } catch {
+            adaLog("No pude iniciar ada_tts_worker.py: \(error.localizedDescription)")
+            return false
+        }
+
+        let outHandle = outPipe.fileHandleForReading
+        workerProcess = proc
+        workerStdin = inPipe.fileHandleForWriting
+        workerStdout = outHandle
+        workerReady = false
+
+        outHandle.readabilityHandler = { [weak self, weak proc] handle in
+            let chunk = handle.availableData
+            guard let self = self, let proc = proc else { return }
+            self.handleWorkerChunk(chunk, from: proc)
+        }
+        return true
+    }
+
+    private func handleWorkerChunk(_ chunk: Data, from proc: Process) {
+        if chunk.isEmpty {
+            workerLock.lock()
+            guard workerProcess === proc else {
+                workerLock.unlock()
+                return
+            }
+            killWorkerLocked()
+            let shouldRespawn = !isShuttingDown && respawnAttempts < 5
+            if shouldRespawn {
+                respawnAttempts += 1
+                let delay = min(4.0, 0.5 * Double(respawnAttempts))
+                respawnWorkItem?.cancel()
+                let item = DispatchWorkItem { [weak self] in
+                    guard let self = self else { return }
+                    self.workerLock.lock()
+                    if !self.isShuttingDown {
+                        self.ensureWorkerLocked()
+                    }
+                    self.workerLock.unlock()
+                }
+                respawnWorkItem = item
+                ttsQueue.asyncAfter(deadline: .now() + delay, execute: item)
+            }
+            workerLock.unlock()
+
+            DispatchQueue.main.async { [weak self] in
+                guard let self = self, self.streamActive, !self.isUsingAppleForSession else { return }
+                let tok = self.speakToken
+                for seq in self.nextPlaySeq..<self.nextEnqueueSeq {
+                    if self.readyFiles[seq] == nil && !self.failedSeqs.contains(seq) {
+                        self.failedSeqs.insert(seq)
+                    }
+                }
+                self.advancePlaybackIfNeeded(token: tok)
+            }
+            return
+        }
+
+        var events: [[String: Any]] = []
+        workerLock.lock()
+        guard workerProcess === proc else {
+            workerLock.unlock()
+            return
+        }
+        workerBuffer.append(chunk)
+
+        while let nlRange = workerBuffer.range(of: Data([0x0A])) {
+            let lineData = workerBuffer.subdata(in: workerBuffer.startIndex..<nlRange.lowerBound)
+            workerBuffer.removeSubrange(workerBuffer.startIndex..<nlRange.upperBound)
+            guard !lineData.isEmpty,
+                  let obj = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any] else {
+                continue
+            }
+            if (obj["event"] as? String) == "ready" {
+                workerReady = true
+                respawnAttempts = 0
+                continue
+            }
+            events.append(obj)
+        }
+        workerLock.unlock()
+
+        for obj in events {
+            let ev = (obj["event"] as? String) ?? ""
+            guard ev == "done" || ev == "error",
+                  let tokNum = obj["token"] as? Int,
+                  let seq = obj["seq"] as? Int else {
+                continue
+            }
+            let tok = UInt64(bitPattern: Int64(tokNum))
+            if ev == "done", let path = obj["path"] as? String {
+                DispatchQueue.main.async { [weak self] in
+                    guard let self = self else { return }
+                    guard self.speakToken == tok, self.enabled, self.streamActive else {
+                        try? FileManager.default.removeItem(atPath: path)
+                        return
+                    }
+                    self.readyFiles[seq] = URL(fileURLWithPath: path)
+                    self.advancePlaybackIfNeeded(token: tok)
+                }
+            } else if ev == "error" {
+                let errStr = (obj["error"] as? String) ?? "unknown"
+                DispatchQueue.main.async { [weak self] in
+                    guard let self = self else { return }
+                    guard self.speakToken == tok else { return }
+                    adaLog("tts-worker chunk \(seq) error: \(errStr) -> fallback Apple local")
+                    self.failedSeqs.insert(seq)
+                    self.advancePlaybackIfNeeded(token: tok)
+                }
+            }
+        }
+    }
+
+    private func sendWorkerCommandAsync(_ dict: [String: Any], onFailure: (() -> Void)? = nil) {
+        ttsQueue.async { [weak self] in
+            guard let self = self else { return }
+            self.workerLock.lock()
+            let ok = self.ensureWorkerLocked()
+            guard ok, let stdin = self.workerStdin,
+                  let data = try? JSONSerialization.data(withJSONObject: dict) else {
+                self.workerLock.unlock()
+                if let cb = onFailure {
+                    DispatchQueue.main.async(execute: cb)
+                }
+                return
+            }
+            var line = data
+            line.append(0x0A)
+            do {
+                try stdin.write(contentsOf: line)
+                self.workerLock.unlock()
+            } catch {
+                adaLog("tts-worker write error: \(error.localizedDescription)")
+                self.killWorkerLocked()
+                self.workerLock.unlock()
+                if let cb = onFailure {
+                    DispatchQueue.main.async(execute: cb)
+                }
+            }
+        }
     }
 
     private func preferredAppleVoice(preferredID: String? = nil) -> AVSpeechSynthesisVoice? {
@@ -338,16 +978,6 @@ final class AdaSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDele
         return AVSpeechSynthesisVoice(language: "es-MX") ?? AVSpeechSynthesisVoice(language: "es-ES")
     }
 
-    private func cancelActiveProcess() {
-        procLock.lock()
-        let proc = activeProcess
-        activeProcess = nil
-        procLock.unlock()
-        if let p = proc, p.isRunning {
-            p.terminate()
-        }
-    }
-
     private func cleanupAudioPlayer() {
         audioPlayer?.stop()
         audioPlayer?.delegate = nil
@@ -358,140 +988,39 @@ final class AdaSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDele
         }
     }
 
-    private func speakWithApple(_ text: String, token: UInt64, preferredID: String? = nil) {
+    private func cleanupQueuedFiles() {
+        for (_, url) in readyFiles {
+            try? FileManager.default.removeItem(at: url)
+        }
+        readyFiles.removeAll()
+        chunkTexts.removeAll()
+        failedSeqs.removeAll()
+    }
+
+    private func speakWithAppleChunk(_ text: String, token: UInt64, preferredID: String? = nil) {
         guard speakToken == token, enabled else { return }
         let utt = AVSpeechUtterance(string: text)
         utt.voice = preferredAppleVoice(preferredID: preferredID)
         let clampedRate = min(1.60, max(0.80, speechRate))
         utt.rate = Float(min(0.66, max(0.42, 0.50 + (clampedRate - 1.0) * 0.22)))
         utt.pitchMultiplier = 1.02
-        utt.preUtteranceDelay = 0.04
-        utt.postUtteranceDelay = 0.06
+        utt.preUtteranceDelay = 0.02
+        utt.postUtteranceDelay = 0.04
         currentUtterance = utt
         synth.speak(utt)
     }
 
-    func speak(_ text: String) {
-        let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard enabled, !clean.isEmpty else { return }
-
+    private func stopInternal(notifyIfChanged: Bool) {
+        let prevTok = speakToken
         speakToken &+= 1
-        let tok = speakToken
+        streamActive = false
+        streamFinished = true
+        nextEnqueueSeq = 0
+        nextPlaySeq = 0
 
-        // Cancel prior synthesis/playback cleanly without flipping isSpeaking off -> on.
-        cancelActiveProcess()
+        sendWorkerCommandAsync(["cmd": "cancel", "token": Int(bitPattern: UInt(prevTok))])
         cleanupAudioPlayer()
-        currentUtterance = nil
-        if synth.isSpeaking || synth.isPaused {
-            synth.stopSpeaking(at: .immediate)
-        }
-
-        let wasSpeaking = isSpeaking
-        isSpeaking = true
-        if !wasSpeaking {
-            onSpeakingChanged?(true)
-        }
-
-        let selectedVoice = voiceID
-        let rateMult = min(1.60, max(0.80, speechRate))
-        let pct = max(-30, min(75, Int(round((rateMult - 1.0) * 100.0))))
-        let rateArg = pct >= 0 ? "--rate=+\(pct)%" : "--rate=\(pct)%"
-        if selectedVoice.hasPrefix("edge:"), let edgeBin = findEdgeTTSBinary() {
-            let edgeVoice = String(selectedVoice.dropFirst(5))
-            let tmpURL = FileManager.default.temporaryDirectory
-                .appendingPathComponent("ada_tts_\(tok)_\(UUID().uuidString.prefix(6)).mp3")
-
-            ttsQueue.async { [weak self] in
-                guard let self = self else { return }
-                let proc = Process()
-                proc.executableURL = URL(fileURLWithPath: edgeBin)
-                proc.arguments = [
-                    "--voice", edgeVoice,
-                    rateArg,
-                    "--text", clean,
-                    "--write-media", tmpURL.path
-                ]
-                var env = ProcessInfo.processInfo.environment
-                let extra = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:\(NSHomeDirectory())/.local/bin"
-                env["PATH"] = extra + ":" + (env["PATH"] ?? "")
-                proc.environment = env
-                proc.standardOutput = FileHandle.nullDevice
-                proc.standardError = FileHandle.nullDevice
-
-                self.procLock.lock()
-                let stale = (self.speakToken != tok)
-                if !stale {
-                    self.activeProcess = proc
-                }
-                self.procLock.unlock()
-
-                if stale {
-                    try? FileManager.default.removeItem(at: tmpURL)
-                    return
-                }
-
-                let timeoutItem = DispatchWorkItem { [weak self, weak proc] in
-                    guard let proc = proc, proc.isRunning else { return }
-                    adaLog("edge-tts timeout (>4.5s) -> fallback Apple local")
-                    proc.terminate()
-                    _ = self
-                }
-                DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 4.5, execute: timeoutItem)
-
-                var launched = false
-                do {
-                    try proc.run()
-                    launched = true
-                    proc.waitUntilExit()
-                } catch {
-                    adaLog("edge-tts launch error: \(error.localizedDescription)")
-                }
-                timeoutItem.cancel()
-
-                self.procLock.lock()
-                if self.activeProcess === proc {
-                    self.activeProcess = nil
-                }
-                self.procLock.unlock()
-
-                let exitOK = launched && proc.terminationStatus == 0
-                let size = (try? FileManager.default.attributesOfItem(atPath: tmpURL.path)[.size] as? Int) ?? 0
-
-                DispatchQueue.main.async {
-                    guard self.speakToken == tok, self.enabled else {
-                        try? FileManager.default.removeItem(at: tmpURL)
-                        return
-                    }
-                    if exitOK && size > 256 {
-                        do {
-                            let player = try AVAudioPlayer(contentsOf: tmpURL)
-                            player.delegate = self
-                            self.audioPlayer = player
-                            self.currentTempFile = tmpURL
-                            player.prepareToPlay()
-                            if player.play() {
-                                return
-                            }
-                        } catch {
-                            adaLog("AVAudioPlayer error: \(error.localizedDescription)")
-                        }
-                    }
-                    try? FileManager.default.removeItem(at: tmpURL)
-                    self.cleanupAudioPlayer()
-                    adaLog("edge-tts fallback -> Apple local")
-                    self.speakWithApple(clean, token: tok)
-                }
-            }
-        } else {
-            let appleID = selectedVoice.hasPrefix("apple:") ? String(selectedVoice.dropFirst(6)) : nil
-            speakWithApple(clean, token: tok, preferredID: appleID)
-        }
-    }
-
-    func stop() {
-        speakToken &+= 1
-        cancelActiveProcess()
-        cleanupAudioPlayer()
+        cleanupQueuedFiles()
         currentUtterance = nil
         let hadSynth = synth.isSpeaking || synth.isPaused
         if hadSynth {
@@ -499,16 +1028,159 @@ final class AdaSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDele
         }
         if hadSynth || isSpeaking {
             isSpeaking = false
-            onSpeakingChanged?(false)
+            if notifyIfChanged {
+                onSpeakingChanged?(false)
+            }
         }
+    }
+
+    func beginStreamSession() {
+        guard enabled else { return }
+        stopInternal(notifyIfChanged: isSpeaking)
+        streamActive = true
+        streamFinished = false
+        nextEnqueueSeq = 0
+        nextPlaySeq = 0
+        isUsingAppleForSession = !voiceID.hasPrefix("edge:")
+    }
+
+    func enqueueStreamChunk(_ text: String) {
+        let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard enabled, !clean.isEmpty, streamActive else { return }
+
+        let seq = nextEnqueueSeq
+        nextEnqueueSeq += 1
+        chunkTexts[seq] = clean
+        let tok = speakToken
+
+        if isUsingAppleForSession {
+            advancePlaybackIfNeeded(token: tok)
+            return
+        }
+
+        let edgeVoice = String(voiceID.dropFirst(5))
+        let rateMult = min(1.60, max(0.80, speechRate))
+        let pct = max(-30, min(75, Int(round((rateMult - 1.0) * 100.0))))
+        let rateArg = pct >= 0 ? "+\(pct)%" : "\(pct)%"
+        let tmpURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ada_tts_\(tok)_\(seq)_\(UUID().uuidString.prefix(5)).mp3")
+
+        let payload: [String: Any] = [
+            "cmd": "synth",
+            "token": Int(bitPattern: UInt(tok)),
+            "seq": seq,
+            "text": clean,
+            "voice": edgeVoice,
+            "rate": rateArg,
+            "out": tmpURL.path
+        ]
+        sendWorkerCommandAsync(payload) { [weak self] in
+            guard let self = self, self.speakToken == tok else { return }
+            self.failedSeqs.insert(seq)
+            self.advancePlaybackIfNeeded(token: tok)
+        }
+    }
+
+    @discardableResult
+    func finishStreamSession() -> Bool {
+        streamFinished = true
+        let hasAny = nextEnqueueSeq > 0
+        advancePlaybackIfNeeded(token: speakToken)
+        return hasAny && enabled
+    }
+
+    private func advancePlaybackIfNeeded(token: UInt64) {
+        guard speakToken == token, enabled else { return }
+        if audioPlayer != nil || currentUtterance != nil {
+            return
+        }
+
+        while nextPlaySeq < nextEnqueueSeq {
+            if isUsingAppleForSession {
+                guard let txt = chunkTexts[nextPlaySeq] else {
+                    nextPlaySeq += 1
+                    continue
+                }
+                let appleID = voiceID.hasPrefix("apple:") ? String(voiceID.dropFirst(6)) : nil
+                if !isSpeaking {
+                    isSpeaking = true
+                    onSpeakingChanged?(true)
+                }
+                speakWithAppleChunk(txt, token: token, preferredID: appleID)
+                return
+            }
+
+            if let url = readyFiles.removeValue(forKey: nextPlaySeq) {
+                do {
+                    let player = try AVAudioPlayer(contentsOf: url)
+                    player.delegate = self
+                    self.audioPlayer = player
+                    self.currentTempFile = url
+                    player.prepareToPlay()
+                    if player.play() {
+                        if !isSpeaking {
+                            isSpeaking = true
+                            onSpeakingChanged?(true)
+                        }
+                        return
+                    }
+                    adaLog("AVAudioPlayer play() returned false for chunk \(nextPlaySeq)")
+                    cleanupAudioPlayer()
+                } catch {
+                    adaLog("AVAudioPlayer error chunk \(nextPlaySeq): \(error.localizedDescription)")
+                    try? FileManager.default.removeItem(at: url)
+                    cleanupAudioPlayer()
+                }
+                failedSeqs.insert(nextPlaySeq)
+            }
+
+            if failedSeqs.remove(nextPlaySeq) != nil {
+                guard let txt = chunkTexts[nextPlaySeq] else {
+                    nextPlaySeq += 1
+                    continue
+                }
+                if !isSpeaking {
+                    isSpeaking = true
+                    onSpeakingChanged?(true)
+                }
+                speakWithAppleChunk(txt, token: token)
+                return
+            }
+
+            // Next chunk is still synthesizing in the persistent worker.
+            return
+        }
+
+        if nextPlaySeq >= nextEnqueueSeq && streamFinished {
+            streamActive = false
+            cleanupQueuedFiles()
+            if isSpeaking {
+                isSpeaking = false
+                onSpeakingChanged?(false)
+            }
+        }
+    }
+
+    func speak(_ text: String) {
+        let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard enabled, !clean.isEmpty else { return }
+        beginStreamSession()
+        for sentence in AdaSentenceChunker.splitSentences(clean) {
+            enqueueStreamChunk(sentence)
+        }
+        finishStreamSession()
+    }
+
+    func stop() {
+        stopInternal(notifyIfChanged: true)
     }
 
     func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
         DispatchQueue.main.async {
             guard player === self.audioPlayer else { return }
             self.cleanupAudioPlayer()
-            self.isSpeaking = false
-            self.onSpeakingChanged?(false)
+            self.nextPlaySeq += 1
+            self.advancePlaybackIfNeeded(token: self.speakToken)
         }
     }
 
@@ -517,8 +1189,8 @@ final class AdaSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDele
             guard player === self.audioPlayer else { return }
             adaLog("AVAudioPlayer decode error: \(error?.localizedDescription ?? "unknown")")
             self.cleanupAudioPlayer()
-            self.isSpeaking = false
-            self.onSpeakingChanged?(false)
+            self.nextPlaySeq += 1
+            self.advancePlaybackIfNeeded(token: self.speakToken)
         }
     }
 
@@ -526,8 +1198,8 @@ final class AdaSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDele
         DispatchQueue.main.async {
             guard utterance === self.currentUtterance else { return }
             self.currentUtterance = nil
-            self.isSpeaking = false
-            self.onSpeakingChanged?(false)
+            self.nextPlaySeq += 1
+            self.advancePlaybackIfNeeded(token: self.speakToken)
         }
     }
 
@@ -535,8 +1207,10 @@ final class AdaSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDele
         DispatchQueue.main.async {
             guard utterance === self.currentUtterance else { return }
             self.currentUtterance = nil
-            self.isSpeaking = false
-            self.onSpeakingChanged?(false)
+            if !self.streamActive {
+                self.isSpeaking = false
+                self.onSpeakingChanged?(false)
+            }
         }
     }
 }
@@ -575,6 +1249,9 @@ final class AdaSpeechEngine: NSObject {
     private let tapLock = NSLock()
     private var tapActiveListening = false
     private var tapLastLevelReport: CFAbsoluteTime = 0
+    private var tapLastVoiceAt: CFAbsoluteTime = 0
+    private var silenceExtendedOnce = false
+    private let silenceCommitInterval: TimeInterval = 0.68
 
     // Callbacks (always delivered on main queue)
     var shouldResumeWakeStandby: (() -> Bool)?
@@ -847,6 +1524,11 @@ final class AdaSpeechEngine: NSObject {
             self.tapLock.unlock()
             guard shouldReport else { return }
             let lvl = Self.computeRMS(buffer: buffer)
+            if lvl > 0.08 {
+                self.tapLock.lock()
+                self.tapLastVoiceAt = now
+                self.tapLock.unlock()
+            }
             DispatchQueue.main.async {
                 if self.mode == .activeListening {
                     self.onAudioLevel?(lvl)
@@ -873,7 +1555,8 @@ final class AdaSpeechEngine: NSObject {
             }
         } else if targetMode == .activeListening {
             if !initialText.isEmpty {
-                resetSilenceTimer(token: currentToken, interval: 1.05)
+                silenceExtendedOnce = false
+                resetSilenceTimer(token: currentToken, interval: silenceCommitInterval)
             } else {
                 noSpeechTimer = Timer.scheduledTimer(withTimeInterval: noSpeechTimeout, repeats: false) { [weak self] _ in
                     guard let self = self, self.sessionToken == currentToken, self.mode == .activeListening else { return }
@@ -970,7 +1653,8 @@ final class AdaSpeechEngine: NSObject {
                         onFinalCommand?(trailing)
                     } else {
                         onPartialTranscript?(trailing)
-                        resetSilenceTimer(token: token, interval: 1.05)
+                        silenceExtendedOnce = false
+                        resetSilenceTimer(token: token, interval: silenceCommitInterval)
                     }
                 }
             }
@@ -995,9 +1679,10 @@ final class AdaSpeechEngine: NSObject {
                 noSpeechTimer = nil
                 if effective != lastCapturedText {
                     lastCapturedText = effective
+                    silenceExtendedOnce = false
                     onPartialTranscript?(effective)
                 }
-                resetSilenceTimer(token: token, interval: 1.05)
+                resetSilenceTimer(token: token, interval: silenceCommitInterval)
                 if isFinal {
                     let cmd = lastCapturedText
                     teardownPipeline()
@@ -1012,6 +1697,14 @@ final class AdaSpeechEngine: NSObject {
         silenceTimer?.invalidate()
         silenceTimer = Timer.scheduledTimer(withTimeInterval: interval, repeats: false) { [weak self] _ in
             guard let self = self, self.sessionToken == token, self.mode == .activeListening else { return }
+            self.tapLock.lock()
+            let lastVoice = self.tapLastVoiceAt
+            self.tapLock.unlock()
+            if !self.silenceExtendedOnce && (CFAbsoluteTimeGetCurrent() - lastVoice) < 0.28 {
+                self.silenceExtendedOnce = true
+                self.resetSilenceTimer(token: token, interval: 0.42)
+                return
+            }
             let cmd = self.lastCapturedText.trimmingCharacters(in: .whitespacesAndNewlines)
             self.teardownPipeline()
             self.setMode(.idle)
@@ -1212,6 +1905,7 @@ final class AdaRouterClient {
     private var activeOnDelta: ((String) -> Void)?
     private var activeOnStatus: ((String) -> Void)?
     private var activeCompletion: ((AdaRouterResponse) -> Void)?
+    var onNotify: ((String, String, String, String?, String?) -> Void)?
 
     private var routerScriptPath: String {
         (NSHomeDirectory() as NSString).appendingPathComponent("Scripts/ada/ada_router.py")
@@ -1387,6 +2081,18 @@ final class AdaRouterClient {
                 continue
             }
             if ev == "ready" || ev == "pong" {
+                continue
+            }
+            if ev == "notify" {
+                let nTitle = (obj["title"] as? String) ?? "Ada"
+                let nSub = (obj["subtitle"] as? String) ?? ""
+                let nBody = (obj["body"] as? String) ?? ""
+                let nURL = (obj["url"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+                let nSpeak = (obj["speak"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+                let notifyCB = self.onNotify
+                DispatchQueue.main.async {
+                    notifyCB?(nTitle, nSub, nBody, nURL, nSpeak)
+                }
                 continue
             }
             let rid = (obj["id"] as? Int) ?? 0
@@ -1571,104 +2277,265 @@ enum WaveformState {
     case speaking
 }
 
-final class WaveformView: NSView {
+final class HoverTrackingVisualEffectView: NSVisualEffectView {
+    var onHoverChanged: ((Bool) -> Void)?
+    private var hoverArea: NSTrackingArea?
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let old = hoverArea {
+            removeTrackingArea(old)
+        }
+        let area = NSTrackingArea(
+            rect: bounds,
+            options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        hoverArea = area
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        super.mouseEntered(with: event)
+        onHoverChanged?(true)
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        super.mouseExited(with: event)
+        onHoverChanged?(false)
+    }
+}
+
+final class AdaOrbView: NSView {
+    private let haloLayer = CALayer()
+    private let ringContainer = CALayer()
+    private let ringGradient = CAGradientLayer()
+    private let ringMask = CAShapeLayer()
+    private let idleDot = CALayer()
     private var bars: [CALayer] = []
     private var animTimer: Timer?
     private var phase: CGFloat = 0
     private var liveLevel: CGFloat = 0
+
     var barColor: NSColor = .labelColor {
         didSet { updateColors() }
     }
+    var deepMode: Bool = false {
+        didSet {
+            if oldValue != deepMode { updateAppearance() }
+        }
+    }
+    var wakeEnabled: Bool = true {
+        didSet {
+            if oldValue != wakeEnabled { updateAppearance() }
+        }
+    }
     var state: WaveformState = .idle {
-        didSet { updateAnimationState() }
+        didSet {
+            if oldValue != state { updateAnimationState() }
+        }
     }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
+        layer?.masksToBounds = false
+
+        haloLayer.masksToBounds = false
+        layer?.addSublayer(haloLayer)
+
+        ringContainer.masksToBounds = false
+        ringGradient.startPoint = CGPoint(x: 0.0, y: 0.0)
+        ringGradient.endPoint = CGPoint(x: 1.0, y: 1.0)
+        ringMask.fillColor = nil
+        ringMask.strokeColor = NSColor.white.cgColor
+        ringMask.lineWidth = 2.0
+        ringGradient.mask = ringMask
+        ringContainer.addSublayer(ringGradient)
+        layer?.addSublayer(ringContainer)
+
+        idleDot.cornerRadius = 2.2
+        layer?.addSublayer(idleDot)
+
         for _ in 0..<4 {
             let l = CALayer()
-            l.cornerRadius = 1.6
+            l.cornerRadius = 1.15
             layer?.addSublayer(l)
             bars.append(l)
         }
-        updateColors()
-        layoutBars(heights: [0.35, 0.72, 0.52, 0.30])
+        updateGeometry()
+        updateAppearance()
+        layoutBars(heights: [0.30, 0.56, 0.42, 0.26])
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     func setLiveLevel(_ level: CGFloat) {
-        liveLevel = liveLevel * 0.45 + level * 0.55
+        liveLevel = liveLevel * 0.42 + level * 0.58
     }
 
     private func updateColors() {
-        for (idx, bar) in bars.enumerated() {
-            let alpha: CGFloat = (idx == 1 || idx == 2) ? 0.92 : 0.58
-            bar.backgroundColor = barColor.withAlphaComponent(alpha).cgColor
+        updateAppearance()
+    }
+
+    private func updateAppearance() {
+        let emerald = AdaTheme.colorFromHex("#34d399", fallback: .systemGreen)
+        let emeraldDeep = AdaTheme.colorFromHex("#10b981", fallback: .systemGreen)
+        let violet = AdaTheme.colorFromHex("#8b5cf6", fallback: .systemPurple)
+        let cyan = AdaTheme.colorFromHex("#22d3ee", fallback: .systemTeal)
+        let amber = AdaTheme.colorFromHex("#f59e0b", fallback: .systemOrange)
+        let amberLight = AdaTheme.colorFromHex("#fbbf24", fallback: .systemYellow)
+        let softWhite = AdaTheme.colorFromHex("#f4f5f8", fallback: .white)
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        switch state {
+        case .idle:
+            ringGradient.colors = [
+                NSColor.white.withAlphaComponent(0.24).cgColor,
+                NSColor.white.withAlphaComponent(0.10).cgColor
+            ]
+            haloLayer.shadowColor = wakeEnabled ? emerald.cgColor : NSColor.clear.cgColor
+            haloLayer.shadowRadius = wakeEnabled ? 5.0 : 0.0
+            haloLayer.shadowOpacity = wakeEnabled ? 0.30 : 0.0
+            idleDot.isHidden = false
+            idleDot.backgroundColor = (wakeEnabled ? emerald : NSColor.white.withAlphaComponent(0.32)).cgColor
+            for (idx, bar) in bars.enumerated() {
+                bar.opacity = 0.0
+                bar.backgroundColor = barColor.withAlphaComponent(idx == 1 || idx == 2 ? 0.85 : 0.50).cgColor
+            }
+            ringContainer.removeAnimation(forKey: "spin")
+        case .listening:
+            ringGradient.colors = [emerald.cgColor, emeraldDeep.cgColor]
+            haloLayer.shadowColor = emerald.cgColor
+            haloLayer.shadowRadius = 7.0
+            haloLayer.shadowOpacity = 0.55
+            idleDot.isHidden = true
+            for (idx, bar) in bars.enumerated() {
+                bar.opacity = 1.0
+                bar.backgroundColor = emerald.withAlphaComponent(idx == 1 || idx == 2 ? 0.96 : 0.72).cgColor
+            }
+            ringContainer.removeAnimation(forKey: "spin")
+        case .thinking:
+            let c1 = deepMode ? amber : violet
+            let c2 = deepMode ? amberLight : cyan
+            ringGradient.colors = [c1.cgColor, c2.cgColor]
+            haloLayer.shadowColor = c1.cgColor
+            haloLayer.shadowRadius = 8.0
+            haloLayer.shadowOpacity = 0.55
+            idleDot.isHidden = false
+            idleDot.backgroundColor = c2.cgColor
+            for bar in bars { bar.opacity = 0.0 }
+            if ringContainer.animation(forKey: "spin") == nil {
+                let spin = CABasicAnimation(keyPath: "transform.rotation.z")
+                spin.fromValue = 0
+                spin.toValue = -Double.pi * 2.0
+                spin.duration = 1.15
+                spin.repeatCount = .infinity
+                spin.isRemovedOnCompletion = false
+                ringContainer.add(spin, forKey: "spin")
+            }
+        case .speaking:
+            ringGradient.colors = [softWhite.cgColor, emerald.cgColor]
+            haloLayer.shadowColor = emerald.cgColor
+            haloLayer.shadowRadius = 6.5
+            haloLayer.shadowOpacity = 0.42
+            idleDot.isHidden = true
+            for (idx, bar) in bars.enumerated() {
+                bar.opacity = 1.0
+                bar.backgroundColor = (idx == 1 || idx == 2 ? softWhite : emerald).withAlphaComponent(0.90).cgColor
+            }
+            ringContainer.removeAnimation(forKey: "spin")
         }
+        CATransaction.commit()
     }
 
     private func updateAnimationState() {
         animTimer?.invalidate()
         animTimer = nil
+        updateAppearance()
         if state == .idle {
-            layoutBars(heights: [0.35, 0.72, 0.52, 0.30])
+            haloLayer.transform = CATransform3DIdentity
             return
         }
-        animTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 24.0, repeats: true) { [weak self] _ in
+        animTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in
             self?.tick()
         }
     }
 
     private func tick() {
-        phase += 0.24
-        var heights: [CGFloat] = []
-        switch state {
-        case .listening:
-            let base = max(0.18, min(1.0, liveLevel))
-            let weights: [CGFloat] = [0.68, 1.0, 0.88, 0.60]
-            for (idx, w) in weights.enumerated() {
-                let jitter = 0.14 * sin(phase * 1.4 + CGFloat(idx) * 1.1)
-                heights.append(max(0.20, min(1.0, base * w + jitter)))
-            }
-        case .thinking:
-            for idx in 0..<bars.count {
-                let v = 0.35 + 0.48 * (0.5 + 0.5 * sin(phase * 1.15 - CGFloat(idx) * 0.75))
-                heights.append(v)
-            }
-        case .speaking:
-            for idx in 0..<bars.count {
-                let v = 0.28 + 0.62 * abs(sin(phase * 1.3 + CGFloat(idx) * 0.9))
-                heights.append(v)
-            }
-        case .idle:
-            heights = [0.35, 0.72, 0.52, 0.30]
-        }
+        phase += 0.21
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        layoutBars(heights: heights)
+        switch state {
+        case .listening:
+            let base = max(0.22, min(1.0, liveLevel))
+            let scale = 1.0 + base * 0.14
+            haloLayer.transform = CATransform3DMakeScale(scale, scale, 1.0)
+            haloLayer.shadowOpacity = Float(0.38 + base * 0.42)
+            let weights: [CGFloat] = [0.64, 1.0, 0.86, 0.58]
+            let heights = weights.enumerated().map { idx, w in
+                max(0.22, min(1.0, base * w + 0.12 * sin(phase * 1.45 + CGFloat(idx) * 1.15)))
+            }
+            layoutBars(heights: heights)
+        case .thinking:
+            let pulse = 0.85 + 0.28 * sin(phase * 1.35)
+            idleDot.transform = CATransform3DMakeScale(pulse, pulse, 1.0)
+            haloLayer.shadowOpacity = Float(0.36 + 0.22 * (0.5 + 0.5 * sin(phase * 1.2)))
+        case .speaking:
+            let pulse = 1.0 + 0.08 * abs(sin(phase * 0.9))
+            haloLayer.transform = CATransform3DMakeScale(pulse, pulse, 1.0)
+            let heights = (0..<bars.count).map { idx in
+                0.28 + 0.62 * abs(sin(phase * 1.25 + CGFloat(idx) * 0.88))
+            }
+            layoutBars(heights: heights)
+        case .idle:
+            break
+        }
         CATransaction.commit()
+    }
+
+    private func updateGeometry() {
+        let w = bounds.width
+        let h = bounds.height
+        let side = min(w, h)
+        let center = CGPoint(x: w / 2.0, y: h / 2.0)
+
+        haloLayer.frame = bounds
+        haloLayer.shadowPath = CGPath(ellipseIn: bounds.insetBy(dx: 2, dy: 2), transform: nil)
+
+        ringContainer.frame = bounds
+        ringGradient.frame = bounds
+        let inset: CGFloat = 2.0
+        let ringRect = CGRect(x: center.x - side / 2.0 + inset, y: center.y - side / 2.0 + inset, width: max(2, side - inset * 2), height: max(2, side - inset * 2))
+        ringMask.path = CGPath(ellipseIn: ringRect, transform: nil)
+
+        let dotS: CGFloat = 5.0
+        idleDot.frame = CGRect(x: center.x - dotS / 2.0, y: center.y - dotS / 2.0, width: dotS, height: dotS)
+        idleDot.cornerRadius = dotS / 2.0
     }
 
     private func layoutBars(heights: [CGFloat]) {
         let w = bounds.width
         let h = bounds.height
-        let barW: CGFloat = 3.0
-        let gap: CGFloat = 3.0
+        let barW: CGFloat = 2.1
+        let gap: CGFloat = 1.9
         let totalW = CGFloat(bars.count) * barW + CGFloat(bars.count - 1) * gap
         let startX = (w - totalW) / 2.0
+        let maxBarH = max(6.0, min(w, h) - 12.0)
         for (idx, bar) in bars.enumerated() {
             let frac = idx < heights.count ? heights[idx] : 0.4
-            let bh = max(4.0, (h - 4.0) * frac)
+            let bh = max(3.0, maxBarH * frac)
             bar.frame = CGRect(x: startX + CGFloat(idx) * (barW + gap), y: (h - bh) / 2.0, width: barW, height: bh)
         }
     }
 
     override func layout() {
         super.layout()
+        updateGeometry()
         if state == .idle {
-            layoutBars(heights: [0.35, 0.72, 0.52, 0.30])
+            layoutBars(heights: [0.30, 0.56, 0.42, 0.26])
         }
     }
 }
@@ -1956,13 +2823,15 @@ final class AdaContactCardView: NSView {
 
 // MARK: - Main Overlay & Menu Bar Application Controller
 
-final class AdaAppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFieldDelegate {
+final class AdaAppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFieldDelegate, UNUserNotificationCenterDelegate {
     private let panel: KeyablePanel
-    private let vfx: NSVisualEffectView
+    private let vfx: HoverTrackingVisualEffectView
     private let tintView = NSView()
     private let sheenLayer = CAGradientLayer()
     private let topHighlightLayer = CAGradientLayer()
-    private let waveform = WaveformView(frame: NSRect(x: 0, y: 0, width: 22, height: 22))
+    private let stateBorderLayer = CAGradientLayer()
+    private let stateBorderMask = CAShapeLayer()
+    private let waveform = AdaOrbView(frame: NSRect(x: 0, y: 0, width: 26, height: 26))
     private let textField = AdaTextField()
     private let voiceMenuButton = NSButton(title: "", target: nil, action: nil)
     private let deepButton = NSButton(title: "L2", target: nil, action: nil)
@@ -1972,6 +2841,8 @@ final class AdaAppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
     private let contactCardView = AdaContactCardView()
     private let scrollView = NSScrollView()
     private let responseTextView = NSTextView()
+    private let metaPillView = NSView()
+    private let metaDotView = NSView()
     private let metaLabel = NSTextField(labelWithString: "")
     private let escalateButton = NSButton(title: "Escalar L2", target: nil, action: nil)
     private let muteSpeakButton = NSButton(title: "Silenciar", target: nil, action: nil)
@@ -1991,12 +2862,17 @@ final class AdaAppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
     private let speech = AdaSpeechEngine()
     private let speaker = AdaSpeaker()
     private let router = AdaRouterClient()
+    private var sentenceChunker = AdaSentenceChunker()
 
     private var theme = AdaTheme.load()
-    private let pillWidth: CGFloat = 532
-    private let baseHeight: CGFloat = 54
+    private let compactWidth: CGFloat = 468
+    private let expandedWidth: CGFloat = 524
+    private var currentWidth: CGFloat = 468
+    private let baseHeight: CGFloat = 52
     private var anchorX: CGFloat = 0
     private var anchorTopY: CGFloat = 0
+    private var isHovering = false
+    private var notificationsAuthorized = false
 
     private var isThinking = false
     private var deepArmed = false
@@ -2022,12 +2898,12 @@ final class AdaAppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         self.initialAction = initialAction
 
         let screen = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        self.anchorX = screen.midX - (pillWidth / 2)
-        self.anchorTopY = screen.maxY - 46
+        self.anchorX = screen.midX - (compactWidth / 2)
+        self.anchorTopY = screen.maxY - 12
 
-        let rect = NSRect(x: anchorX, y: anchorTopY - baseHeight, width: pillWidth, height: baseHeight)
+        let rect = NSRect(x: anchorX, y: anchorTopY - baseHeight, width: compactWidth, height: baseHeight)
         panel = KeyablePanel(contentRect: rect, styleMask: [.borderless], backing: .buffered, defer: false)
-        vfx = NSVisualEffectView(frame: NSRect(origin: .zero, size: rect.size))
+        vfx = HoverTrackingVisualEffectView(frame: NSRect(origin: .zero, size: rect.size))
         super.init()
 
         let defaults = UserDefaults.standard
@@ -2072,7 +2948,19 @@ final class AdaAppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
             }
             return event
         }
+        let center = UNUserNotificationCenter.current()
+        center.delegate = self
+        center.requestAuthorization(options: [.alert, .sound]) { [weak self] granted, _ in
+            DispatchQueue.main.async {
+                self?.notificationsAuthorized = granted
+            }
+        }
+
+        router.onNotify = { [weak self] title, subtitle, body, urlStr, speakText in
+            self?.handleIncomingNotification(title: title, subtitle: subtitle, body: body, urlString: urlStr, speak: speakText)
+        }
         router.startWorker()
+        speaker.startWorker()
 
         DistributedNotificationCenter.default().addObserver(
             self,
@@ -2102,7 +2990,55 @@ final class AdaAppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         }
         speech.stopAll()
         speaker.stop()
+        speaker.shutdown()
         router.shutdown()
+    }
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification, withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        completionHandler([.banner, .sound])
+    }
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler completionHandler: @escaping () -> Void) {
+        if let rawURL = response.notification.request.content.userInfo["url"] as? String,
+           let url = URL(string: rawURL) {
+            NSWorkspace.shared.open(url)
+        }
+        completionHandler()
+    }
+
+    private func handleIncomingNotification(title: String, subtitle: String, body: String, urlString: String?, speak: String?) {
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.subtitle = subtitle
+        content.body = body
+        content.sound = .default
+        if let u = urlString, !u.isEmpty {
+            content.userInfo = ["url": u]
+        }
+
+        let req = UNNotificationRequest(
+            identifier: "ada.notify.\(UUID().uuidString)",
+            content: content,
+            trigger: nil
+        )
+        UNUserNotificationCenter.current().add(req) { [weak self] err in
+            if err != nil {
+                DispatchQueue.main.async {
+                    let msg = subtitle.isEmpty ? body : "\(subtitle) — \(body)"
+                    self?.notifyUser(msg)
+                }
+            }
+        }
+
+        if let s = speak?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !s.isEmpty,
+           speaker.enabled,
+           !isThinking,
+           speech.mode != .activeListening,
+           !speaker.isSpeaking {
+            suppressNextFollowUp = true
+            speaker.speak(s)
+        }
     }
 
     // MARK: - Window & UI Construction
@@ -2120,9 +3056,14 @@ final class AdaAppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         vfx.blendingMode = .behindWindow
         vfx.state = .active
         vfx.wantsLayer = true
-        vfx.layer?.cornerRadius = 20
+        vfx.layer?.cornerRadius = baseHeight / 2.0
         vfx.layer?.masksToBounds = true
-        vfx.layer?.borderWidth = 1.0
+        vfx.layer?.borderWidth = 0.0
+        vfx.onHoverChanged = { [weak self] hovering in
+            guard let self = self else { return }
+            self.isHovering = hovering
+            self.updateHoverControls(animated: true)
+        }
 
         tintView.wantsLayer = true
         sheenLayer.startPoint = CGPoint(x: 0.0, y: 1.0)
@@ -2134,6 +3075,14 @@ final class AdaAppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         topHighlightLayer.endPoint = CGPoint(x: 1.0, y: 0.5)
         topHighlightLayer.locations = [0.0, 0.5, 1.0]
         tintView.layer?.addSublayer(topHighlightLayer)
+
+        stateBorderLayer.startPoint = CGPoint(x: 0.0, y: 0.5)
+        stateBorderLayer.endPoint = CGPoint(x: 1.0, y: 0.5)
+        stateBorderMask.fillColor = nil
+        stateBorderMask.strokeColor = NSColor.white.cgColor
+        stateBorderMask.lineWidth = 2.0
+        stateBorderLayer.mask = stateBorderMask
+        tintView.layer?.addSublayer(stateBorderLayer)
         vfx.addSubview(tintView)
 
         vfx.addSubview(waveform)
@@ -2141,7 +3090,7 @@ final class AdaAppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         textField.isBordered = false
         textField.drawsBackground = false
         textField.focusRingType = .none
-        textField.font = NSFont.systemFont(ofSize: 14.5, weight: .regular)
+        textField.font = NSFont.systemFont(ofSize: 15.0, weight: .regular)
         textField.cell?.usesSingleLineMode = true
         textField.cell?.isScrollable = true
         textField.delegate = self
@@ -2181,8 +3130,8 @@ final class AdaAppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         responseTextView.isEditable = false
         responseTextView.isSelectable = true
         responseTextView.drawsBackground = false
-        responseTextView.font = NSFont.systemFont(ofSize: 13.5, weight: .regular)
-        responseTextView.textContainerInset = NSSize(width: 4, height: 6)
+        responseTextView.font = NSFont.systemFont(ofSize: 14.0, weight: .regular)
+        responseTextView.textContainerInset = NSSize(width: 6, height: 8)
         responseTextView.minSize = NSSize(width: 0, height: 0)
         responseTextView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         responseTextView.isVerticallyResizable = true
@@ -2190,14 +3139,23 @@ final class AdaAppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         responseTextView.autoresizingMask = [.width]
         responseTextView.textContainer?.widthTracksTextView = true
         responseTextView.textContainer?.heightTracksTextView = false
-        responseTextView.textContainer?.containerSize = NSSize(width: pillWidth - 24, height: CGFloat.greatestFiniteMagnitude)
+        responseTextView.textContainer?.containerSize = NSSize(width: expandedWidth - 28, height: CGFloat.greatestFiniteMagnitude)
         scrollView.documentView = responseTextView
         vfx.addSubview(scrollView)
 
+        metaPillView.wantsLayer = true
+        metaPillView.layer?.cornerRadius = 9
+        metaPillView.layer?.borderWidth = 0.75
+        metaPillView.isHidden = true
+        vfx.addSubview(metaPillView)
+
+        metaDotView.wantsLayer = true
+        metaDotView.layer?.cornerRadius = 2.5
+        metaPillView.addSubview(metaDotView)
+
         metaLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .medium)
         metaLabel.lineBreakMode = .byTruncatingTail
-        metaLabel.isHidden = true
-        vfx.addSubview(metaLabel)
+        metaPillView.addSubview(metaLabel)
 
         configureFooterButton(escalateButton, action: #selector(escalateLastTurn))
         configureFooterButton(muteSpeakButton, action: #selector(stopSpeakingAction))
@@ -2211,6 +3169,7 @@ final class AdaAppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         }
 
         panel.contentView = vfx
+        updateHoverControls(animated: false)
     }
 
     private func configurePillButton(_ btn: NSButton, action: Selector, fontSize: CGFloat, weight: NSFont.Weight) {
@@ -2259,21 +3218,106 @@ final class AdaAppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         }
 
         waveform.barColor = (speech.mode == .activeListening && theme.isDark) ? theme.liveDot : theme.fg
+        waveform.wakeEnabled = wakeWordEnabled
+        waveform.deepMode = deepArmed
         textField.textColor = theme.fg
         textField.placeholderAttributedString = NSAttributedString(
-            string: "Di \"Ada…\", pulsa F5 o escribe…",
+            string: "Di «Ada…», pulsa F5 o escribe…",
             attributes: [
                 .foregroundColor: theme.fg.withAlphaComponent(theme.isDark ? 0.36 : 0.42),
-                .font: NSFont.systemFont(ofSize: 14.5, weight: .regular)
+                .font: NSFont.systemFont(ofSize: 15.0, weight: .regular)
             ]
         )
 
-        divider.layer?.backgroundColor = theme.fg.withAlphaComponent(theme.isDark ? 0.09 : 0.10).cgColor
+        divider.layer?.backgroundColor = theme.fg.withAlphaComponent(theme.isDark ? 0.08 : 0.10).cgColor
+        metaPillView.layer?.backgroundColor = (theme.isDark ? NSColor.white.withAlphaComponent(0.06) : theme.fg.withAlphaComponent(0.06)).cgColor
+        metaPillView.layer?.borderColor = (theme.isDark ? NSColor.white.withAlphaComponent(0.10) : theme.fg.withAlphaComponent(0.10)).cgColor
         contactCardView.applyTheme(theme)
         responseTextView.textColor = theme.fg.withAlphaComponent(theme.isDark ? 0.94 : 1.0)
         metaLabel.textColor = theme.muted
 
         updateControlBadges()
+    }
+
+    private func updateStateBorderGlow() {
+        let emerald = theme.liveDot
+        let violet = AdaTheme.colorFromHex("#8b5cf6", fallback: .systemPurple)
+        let cyan = AdaTheme.colorFromHex("#22d3ee", fallback: .systemTeal)
+        let amber = theme.warnAccent
+        let amberLight = AdaTheme.colorFromHex("#fbbf24", fallback: amber)
+        let softWhite = AdaTheme.colorFromHex("#f4f5f8", fallback: .white)
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if speech.mode == .activeListening {
+            stateBorderLayer.colors = [
+                emerald.withAlphaComponent(0.58).cgColor,
+                emerald.withAlphaComponent(0.28).cgColor,
+                emerald.withAlphaComponent(0.52).cgColor
+            ]
+            metaDotView.layer?.backgroundColor = emerald.cgColor
+        } else if isThinking {
+            if deepArmed {
+                stateBorderLayer.colors = [
+                    amber.withAlphaComponent(0.62).cgColor,
+                    amberLight.withAlphaComponent(0.45).cgColor,
+                    amber.withAlphaComponent(0.58).cgColor
+                ]
+                metaDotView.layer?.backgroundColor = amberLight.cgColor
+            } else {
+                stateBorderLayer.colors = [
+                    violet.withAlphaComponent(0.56).cgColor,
+                    cyan.withAlphaComponent(0.54).cgColor,
+                    violet.withAlphaComponent(0.45).cgColor
+                ]
+                metaDotView.layer?.backgroundColor = cyan.cgColor
+            }
+        } else if speaker.isSpeaking {
+            stateBorderLayer.colors = [
+                softWhite.withAlphaComponent(0.44).cgColor,
+                emerald.withAlphaComponent(0.46).cgColor,
+                softWhite.withAlphaComponent(0.32).cgColor
+            ]
+            metaDotView.layer?.backgroundColor = emerald.cgColor
+        } else if deepArmed {
+            stateBorderLayer.colors = [
+                amber.withAlphaComponent(0.42).cgColor,
+                amberLight.withAlphaComponent(0.28).cgColor
+            ]
+            metaDotView.layer?.backgroundColor = amberLight.cgColor
+        } else {
+            let edge = theme.isDark ? NSColor.white.withAlphaComponent(0.20) : theme.border
+            stateBorderLayer.colors = [edge.cgColor, edge.withAlphaComponent(0.12).cgColor]
+            metaDotView.layer?.backgroundColor = theme.muted.cgColor
+        }
+        CATransaction.commit()
+    }
+
+    private func updateHoverControls(animated: Bool) {
+        let apply = {
+            self.voiceMenuButton.animator().alphaValue = (self.isHovering || !self.speaker.enabled) ? 1.0 : 0.30
+            self.deepButton.animator().alphaValue = (self.isHovering || self.deepArmed) ? 1.0 : 0.30
+            self.resetButton.animator().alphaValue = self.isHovering ? 1.0 : 0.0
+            self.copyButton.animator().alphaValue = self.isHovering ? 1.0 : 0.0
+            self.escalateButton.animator().alphaValue = self.isHovering ? 1.0 : 0.0
+            self.muteSpeakButton.animator().alphaValue = 1.0
+            self.settingsButton.animator().alphaValue = 1.0
+        }
+        if animated {
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = 0.16
+                ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                apply()
+            }
+        } else {
+            voiceMenuButton.alphaValue = (isHovering || !speaker.enabled) ? 1.0 : 0.30
+            deepButton.alphaValue = (isHovering || deepArmed) ? 1.0 : 0.30
+            resetButton.alphaValue = isHovering ? 1.0 : 0.0
+            copyButton.alphaValue = isHovering ? 1.0 : 0.0
+            escalateButton.alphaValue = isHovering ? 1.0 : 0.0
+            muteSpeakButton.alphaValue = 1.0
+            settingsButton.alphaValue = 1.0
+        }
     }
 
     private func updateControlBadges() {
@@ -2323,6 +3367,10 @@ final class AdaAppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         // Waveform tint sync (emerald while actively listening)
         let isListening = (speech.mode == .activeListening)
         waveform.barColor = (isListening && theme.isDark) ? theme.liveDot : theme.fg
+        waveform.deepMode = deepArmed
+        waveform.wakeEnabled = wakeWordEnabled
+        updateStateBorderGlow()
+        updateHoverControls(animated: false)
 
         // Wake "Ada" badge (matches ● Flashcards / ● Kandly emerald dot)
         wakeButton.layer?.borderWidth = 0.75
@@ -2346,64 +3394,88 @@ final class AdaAppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
             : (theme.isDark ? NSColor.white.withAlphaComponent(0.045).cgColor : theme.fg.withAlphaComponent(0.06).cgColor)
         wakeButton.layer?.borderColor = wakeWordEnabled ? hairlineBorder : theme.fg.withAlphaComponent(0.06).cgColor
 
-        for b in [escalateButton, muteSpeakButton, copyButton, resetButton, settingsButton] {
+        for b in [escalateButton, copyButton, resetButton, settingsButton] {
             b.layer?.backgroundColor = glassFill
             b.layer?.borderWidth = 0.75
             b.layer?.borderColor = hairlineBorder
             b.attributedTitle = NSAttributedString(
                 string: b.title,
-                attributes: [.foregroundColor: theme.fg.withAlphaComponent(0.84), .font: NSFont.systemFont(ofSize: 10.5, weight: .medium)]
+                attributes: [.foregroundColor: theme.fg.withAlphaComponent(0.86), .font: NSFont.systemFont(ofSize: 10.5, weight: .medium)]
             )
         }
+        // Subtle emerald-glass pill styling for active Silenciar button
+        muteSpeakButton.layer?.backgroundColor = theme.liveDot.withAlphaComponent(0.18).cgColor
+        muteSpeakButton.layer?.borderWidth = 0.75
+        muteSpeakButton.layer?.borderColor = theme.liveDot.withAlphaComponent(0.44).cgColor
+        muteSpeakButton.attributedTitle = NSAttributedString(
+            string: muteSpeakButton.title,
+            attributes: [.foregroundColor: theme.liveDot, .font: NSFont.systemFont(ofSize: 10.5, weight: .semibold)]
+        )
     }
 
-    private func layoutViews(height: CGFloat) {
+    private func layoutViews(height: CGFloat, animated: Bool = false) {
+        let showDrawer = height > baseHeight + 4
+        let targetW = showDrawer ? expandedWidth : compactWidth
+        currentWidth = targetW
         if let screen = NSScreen.main?.visibleFrame {
-            anchorX = screen.midX - (pillWidth / 2)
-            anchorTopY = screen.maxY - 46
+            anchorX = screen.midX - (targetW / 2)
+            anchorTopY = screen.maxY - 12
         }
-        let newFrame = NSRect(x: anchorX, y: anchorTopY - height, width: pillWidth, height: height)
-        panel.setFrame(newFrame, display: true, animate: false)
+        let newFrame = NSRect(x: anchorX, y: anchorTopY - height, width: targetW, height: height)
+        let cornerR: CGFloat = showDrawer ? 22 : (baseHeight / 2.0)
+
+        if animated {
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = 0.20
+                ctx.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                panel.animator().setFrame(newFrame, display: true)
+            }
+        } else {
+            panel.setFrame(newFrame, display: true, animate: false)
+        }
+
         vfx.frame = NSRect(origin: .zero, size: newFrame.size)
         tintView.frame = vfx.bounds
         CATransaction.begin()
         CATransaction.setDisableActions(true)
+        vfx.layer?.cornerRadius = cornerR
         sheenLayer.frame = vfx.bounds
         topHighlightLayer.frame = CGRect(
-            x: vfx.bounds.width * 0.12,
+            x: vfx.bounds.width * 0.14,
             y: vfx.bounds.height - 1,
-            width: vfx.bounds.width * 0.76,
+            width: vfx.bounds.width * 0.72,
             height: 1
         )
+        stateBorderLayer.frame = vfx.bounds
+        stateBorderMask.path = CGPath(roundedRect: vfx.bounds, cornerWidth: cornerR, cornerHeight: cornerR, transform: nil)
         CATransaction.commit()
 
         let topY = height - baseHeight
-        waveform.frame = NSRect(x: 15, y: topY + (baseHeight - 22) / 2, width: 22, height: 22)
-        wakeButton.frame = NSRect(x: pillWidth - 62, y: topY + 14, width: 50, height: 26)
-        deepButton.frame = NSRect(x: pillWidth - 96, y: topY + 14, width: 28, height: 26)
-        voiceMenuButton.frame = NSRect(x: pillWidth - 130, y: topY + 14, width: 28, height: 26)
-        textField.frame = NSRect(x: 45, y: topY + 15, width: pillWidth - 183, height: 24)
+        waveform.frame = NSRect(x: 14, y: topY + (baseHeight - 26) / 2, width: 26, height: 26)
+        wakeButton.frame = NSRect(x: targetW - 64, y: topY + 13, width: 50, height: 26)
+        deepButton.frame = NSRect(x: targetW - 97, y: topY + 13, width: 28, height: 26)
+        voiceMenuButton.frame = NSRect(x: targetW - 130, y: topY + 13, width: 28, height: 26)
+        textField.frame = NSRect(x: 48, y: topY + 14, width: targetW - 186, height: 24)
 
-        let showDrawer = height > baseHeight + 4
         divider.isHidden = !showDrawer
         scrollView.isHidden = !showDrawer
-        metaLabel.isHidden = !showDrawer
+        metaPillView.isHidden = !showDrawer
 
         if showDrawer {
-            let footerH: CGFloat = 32
-            divider.frame = NSRect(x: 14, y: topY, width: pillWidth - 28, height: 1)
+            let footerH: CGFloat = 34
+            divider.frame = NSRect(x: 16, y: topY, width: targetW - 32, height: 1)
             let cardH = contactCardView.preferredHeight
             let scrollTopY: CGFloat
             if cardH > 0 {
                 contactCardView.isHidden = false
-                contactCardView.frame = NSRect(x: 14, y: topY - cardH - 8, width: pillWidth - 28, height: cardH)
+                contactCardView.frame = NSRect(x: 16, y: topY - cardH - 8, width: targetW - 32, height: cardH)
                 scrollTopY = topY - cardH - 14
             } else {
                 contactCardView.isHidden = true
                 scrollTopY = topY - 6
             }
-            let scrollH = max(30, scrollTopY - footerH - 4)
-            scrollView.frame = NSRect(x: 12, y: footerH + 4, width: pillWidth - 24, height: scrollH)
+            let scrollH = max(34, scrollTopY - footerH - 4)
+            scrollView.frame = NSRect(x: 14, y: footerH + 4, width: targetW - 28, height: scrollH)
             let contentSize = scrollView.contentSize
             responseTextView.minSize = NSSize(width: 0, height: contentSize.height)
             responseTextView.frame.size.width = contentSize.width
@@ -2417,23 +3489,28 @@ final class AdaAppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
                 scrollView.hasVerticalScroller = false
             }
 
-            var rx = pillWidth - 14
+            var rx = targetW - 16
             let buttons: [(NSButton, CGFloat, Bool)] = [
                 (resetButton, 48, true),
                 (copyButton, 48, hasResponse),
                 (escalateButton, 68, hasResponse && !isThinking),
-                (muteSpeakButton, 60, speaker.isSpeaking),
-                (settingsButton, 98, showPrivacyButton)
+                (muteSpeakButton, 64, speaker.isSpeaking),
+                (settingsButton, 102, showPrivacyButton)
             ]
             for (btn, bw, visible) in buttons {
                 btn.isHidden = !visible
                 if visible {
                     rx -= bw
-                    btn.frame = NSRect(x: rx, y: 7, width: bw, height: 21)
+                    btn.frame = NSRect(x: rx, y: 7, width: bw, height: 22)
                     rx -= 6
                 }
             }
-            metaLabel.frame = NSRect(x: 16, y: 9, width: max(80, rx - 22), height: 16)
+            let metaTextW = ceil((metaLabel.stringValue as NSString).size(withAttributes: [.font: metaLabel.font ?? NSFont.systemFont(ofSize: 10.5)]).width)
+            let maxPillW = max(90, rx - 24)
+            let pillW = min(maxPillW, metaTextW + 24)
+            metaPillView.frame = NSRect(x: 16, y: 8, width: pillW, height: 20)
+            metaDotView.frame = NSRect(x: 7, y: 7.5, width: 5, height: 5)
+            metaLabel.frame = NSRect(x: 16, y: 2, width: max(60, pillW - 22), height: 15)
         } else {
             contactCardView.isHidden = true
             for b in [escalateButton, muteSpeakButton, copyButton, resetButton, settingsButton] {
@@ -2442,19 +3519,26 @@ final class AdaAppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         }
     }
 
+    private func responseAttributes() -> [NSAttributedString.Key: Any] {
+        let para = NSMutableParagraphStyle()
+        para.lineSpacing = 4.5
+        return [
+            .font: NSFont.systemFont(ofSize: 14.0, weight: .regular),
+            .foregroundColor: theme.fg.withAlphaComponent(theme.isDark ? 0.94 : 1.0),
+            .paragraphStyle: para
+        ]
+    }
+
     private func computeDrawerHeight(for text: String) -> CGFloat {
-        let attr = NSAttributedString(
-            string: text,
-            attributes: [.font: NSFont.systemFont(ofSize: 13.5, weight: .regular)]
-        )
+        let attr = NSAttributedString(string: text, attributes: responseAttributes())
         let box = attr.boundingRect(
-            with: NSSize(width: pillWidth - 40, height: 1000),
+            with: NSSize(width: expandedWidth - 46, height: 1200),
             options: [.usesLineFragmentOrigin, .usesFontLeading]
         )
-        let textH = min(220, max(44, ceil(box.height) + 22))
+        let textH = min(240, max(48, ceil(box.height) + 26))
         let cardH = contactCardView.preferredHeight
         let cardExtra: CGFloat = cardH > 0 ? (cardH + 10) : 0
-        return baseHeight + cardExtra + textH + 40
+        return baseHeight + cardExtra + textH + 44
     }
 
     // MARK: - Menu Bar
@@ -2728,7 +3812,7 @@ final class AdaAppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
                         self.speech.startActiveListening(noSpeechTimeout: 5.5)
                     }
                     self.followUpWorkItem = work
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.38, execute: work)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.28, execute: work)
                 } else {
                     self.suppressNextFollowUp = false
                     self.inFollowUpListening = false
@@ -2775,9 +3859,9 @@ final class AdaAppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         speaker.stop()
         showPrivacyButton = false
         if !hasResponse {
-            layoutViews(height: baseHeight)
+            layoutViews(height: baseHeight, animated: true)
         } else {
-            layoutViews(height: computeDrawerHeight(for: currentResponseText))
+            layoutViews(height: computeDrawerHeight(for: currentResponseText), animated: true)
         }
         NSApp.activate(ignoringOtherApps: true)
         panel.makeKeyAndOrderFront(nil)
@@ -2812,12 +3896,14 @@ final class AdaAppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         updateStatusIcon()
     }
 
-    private func showDrawerText(_ text: String, meta: String, scrollToTop: Bool = true) {
+    private func showDrawerText(_ text: String, meta: String, scrollToTop: Bool = true, animated: Bool = false) {
         currentResponseText = text
-        responseTextView.string = text
+        let attr = NSAttributedString(string: text, attributes: responseAttributes())
+        responseTextView.textStorage?.setAttributedString(attr)
         metaLabel.stringValue = meta
+        updateStateBorderGlow()
         let h = computeDrawerHeight(for: text)
-        layoutViews(height: h)
+        layoutViews(height: h, animated: animated)
         if scrollToTop {
             responseTextView.scrollToBeginningOfDocument(nil)
         } else {
@@ -2849,11 +3935,15 @@ final class AdaAppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         currentContactCard = nil
         contactCardView.configure(with: nil, theme: theme)
         clearTextFieldSelection()
+        sentenceChunker.reset()
+        if speaker.enabled && !isPureReset {
+            speaker.beginStreamSession()
+        }
         waveform.state = .thinking
         let thinkingMsg = (forceDeep || escalate)
             ? "Pensando en Nivel 2 (Neon)…"
             : (isPureReset ? "Reiniciando conversación…" : "Consultando a Ada…")
-        showDrawerText(thinkingMsg, meta: (forceDeep || escalate) ? "L2 · Profundo" : "Enrutando…")
+        showDrawerText(thinkingMsg, meta: (forceDeep || escalate) ? "L2 · Profundo" : "Enrutando…", scrollToTop: true, animated: true)
         updateStatusIcon()
 
         router.send(
@@ -2864,6 +3954,12 @@ final class AdaAppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
             onDelta: { [weak self] partial in
                 guard let self = self, self.isThinking else { return }
                 self.showDrawerText(partial, meta: "L1 · respondiendo…", scrollToTop: false)
+                if self.speaker.enabled && !isPureReset {
+                    let chunks = self.sentenceChunker.feedDelta(partial)
+                    for chunk in chunks {
+                        self.speaker.enqueueStreamChunk(chunk)
+                    }
+                }
             },
             onStatus: { [weak self] statusMsg in
                 guard let self = self, self.isThinking else { return }
@@ -2886,8 +3982,29 @@ final class AdaAppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
                 let meta = String(format: "%@ · %.2fs", tierTag, resp.elapsedSeconds)
                 self.showDrawerText(resp.displayText, meta: meta, scrollToTop: true)
 
-                if self.speaker.enabled && !resp.spokenText.isEmpty && !isPureReset {
-                    self.speaker.speak(resp.spokenText)
+                if self.speaker.enabled && !isPureReset {
+                    if !resp.ok && self.sentenceChunker.emittedAny {
+                        self.speaker.stop()
+                        if !resp.spokenText.isEmpty {
+                            self.speaker.speak(resp.spokenText)
+                        } else {
+                            self.waveform.state = .idle
+                            self.restoreWakeIfEnabled()
+                        }
+                    } else {
+                        let remaining = self.sentenceChunker.finish(
+                            finalDisplayText: resp.displayText,
+                            fallbackSpokenText: resp.spokenText
+                        )
+                        for chunk in remaining {
+                            self.speaker.enqueueStreamChunk(chunk)
+                        }
+                        let willSpeak = self.speaker.finishStreamSession()
+                        if !willSpeak {
+                            self.waveform.state = .idle
+                            self.restoreWakeIfEnabled()
+                        }
+                    }
                 } else {
                     self.waveform.state = .idle
                     self.restoreWakeIfEnabled()
@@ -2900,6 +4017,10 @@ final class AdaAppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
     private func shortModelName(_ model: String) -> String {
         if model.contains("orchestrator") { return "orchestrator-neon" }
         if model.contains("neon-high") { return "neon-high" }
+        if model.contains("helium-xhigh") { return "helium-xhigh" }
+        if model.contains("helium-high") { return "helium-high" }
+        if model.contains("helium-medium") { return "helium-medium" }
+        if model.contains("helium-low") { return "helium-low" }
         if model.contains("hydrogen-low") { return "hydrogen-low" }
         return model
     }
@@ -3297,6 +4418,36 @@ if args.first == "--test-strip-leading" {
     let stripped = WakeWordDetector.stripLeadingWake(from: input)
     let escaped = stripped.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
     print("{\"command\":\"\(escaped)\"}")
+    exit(0)
+}
+
+if args.first == "--test-chunker" {
+    let rawArg = args.dropFirst().joined(separator: " ")
+    var chunker = AdaSentenceChunker()
+    var deltaEvents: [[String]] = []
+    var finalText = rawArg
+    var fallbackSpoken = ""
+    if let data = rawArg.data(using: .utf8),
+       let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+        let deltas = (obj["deltas"] as? [String]) ?? []
+        finalText = (obj["final"] as? String) ?? (deltas.last ?? "")
+        fallbackSpoken = (obj["fallback"] as? String) ?? ""
+        for d in deltas {
+            deltaEvents.append(chunker.feedDelta(d))
+        }
+    } else if !rawArg.isEmpty {
+        deltaEvents.append(chunker.feedDelta(rawArg))
+    }
+    let finished = chunker.finish(finalDisplayText: finalText, fallbackSpokenText: fallbackSpoken)
+    let out: [String: Any] = [
+        "delta_chunks": deltaEvents,
+        "finish_chunks": finished,
+        "all_chunks": deltaEvents.flatMap { $0 } + finished
+    ]
+    if let jsonData = try? JSONSerialization.data(withJSONObject: out),
+       let jsonStr = String(data: jsonData, encoding: .utf8) {
+        print(jsonStr)
+    }
     exit(0)
 }
 

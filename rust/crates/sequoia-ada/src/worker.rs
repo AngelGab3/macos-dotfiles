@@ -6,6 +6,7 @@ use crate::exec::{
     build_active_contact_card, build_context_prefix_for_turn, clear_session, load_session,
     match_any_l0_intent, route_query, save_session, terminate_active_child, AdaConfig,
 };
+use crate::github_watch::github_watcher_loop;
 use crate::memory::{memory_md_mtime, record_session_turn, trigger_async_consolidation};
 use crate::whatsapp_watch::whatsapp_watcher_loop;
 use sequoia_core::config::home_dir;
@@ -221,11 +222,19 @@ impl WarmAgySession {
         });
     }
 
-    pub fn ask<FDelta, FStatus>(
+    fn is_agent_executor_error(err: &str) -> bool {
+        let low = err.to_lowercase();
+        low.contains("failed to construct executor")
+            || low.contains("not found in registry")
+            || low.contains("unknown component")
+            || low.contains("agent")
+    }
+
+    fn ask_once<FDelta, FStatus>(
         &self,
         prompt: &str,
-        on_delta: FDelta,
-        on_status: FStatus,
+        on_delta: &FDelta,
+        on_status: &FStatus,
     ) -> (bool, String, Option<String>, String)
     where
         FDelta: Fn(&str),
@@ -399,12 +408,40 @@ impl WarmAgySession {
         };
 
         done_flag.store(true, Ordering::Relaxed);
-        if !result.0 && result.3.contains("inesperadamente") {
+        if !result.0
+            && (result.3.contains("inesperadamente") || Self::is_agent_executor_error(&result.3))
+        {
             if let Some(mut dead) = guard.take() {
                 Self::kill_proc(&mut dead);
             }
         }
         result
+    }
+
+    pub fn ask<FDelta, FStatus>(
+        &self,
+        prompt: &str,
+        on_delta: FDelta,
+        on_status: FStatus,
+    ) -> (bool, String, Option<String>, String)
+    where
+        FDelta: Fn(&str),
+        FStatus: Fn(&str),
+    {
+        let res = self.ask_once(prompt, &on_delta, &on_status);
+        if !res.0 && Self::is_agent_executor_error(&res.3) {
+            let had_agent = {
+                let mut ua = self.use_agent.lock().unwrap();
+                let prev = *ua;
+                *ua = false;
+                prev
+            };
+            if had_agent {
+                self.shutdown();
+                return self.ask_once(prompt, &on_delta, &on_status);
+            }
+        }
+        res
     }
 }
 
@@ -438,6 +475,22 @@ pub fn run_worker_loop(cfg: AdaConfig, session_path: &Path) -> i32 {
     let cfg_wa = cfg.clone();
     thread::spawn(move || {
         whatsapp_watcher_loop(stop_wa, busy_wa, cfg_wa);
+    });
+
+    // Lightweight ETag-gated GitHub repository update watcher
+    let stop_gh = Arc::clone(&stop);
+    let busy_gh = Arc::clone(&busy);
+    let cfg_gh = cfg.clone();
+    let out_lock_gh = Arc::clone(&out_lock);
+    thread::spawn(move || {
+        github_watcher_loop(stop_gh, busy_gh, cfg_gh, move |obj| {
+            let _g = out_lock_gh.lock().unwrap();
+            let mut stdout = io::stdout().lock();
+            if let Ok(line) = serde_json::to_string(&obj) {
+                let _ = writeln!(stdout, "{}", line);
+                let _ = stdout.flush();
+            }
+        });
     });
 
     emit(json!({"event": "ready"}));

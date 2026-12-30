@@ -44,6 +44,7 @@ swiftc -O \
     -framework AppKit \
     -framework AVFoundation \
     -framework Speech \
+    -framework UserNotifications \
     "$SRC" -o "$BIN"
 
 chmod +x "$BIN"

@@ -5,6 +5,7 @@
 
 mod classify;
 mod exec;
+mod github_watch;
 mod memory;
 mod wa_ax;
 mod whatsapp_watch;
@@ -1092,5 +1093,29 @@ mod tests {
         assert!(r_pick["display_text"].as_str().unwrap().contains("por WhatsApp"), "empty-phone disambig must fall back to WhatsApp: {}", r_pick["display_text"]);
 
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn test_level0_greetings() {
+        for phrase in ["hola", "buenos días", "Buenas tardes Ada", "hey"] {
+            let intent = match_level0(phrase).expect(phrase);
+            assert_eq!(intent.action, "greeting", "phrase={}", phrase);
+            assert_eq!(intent.params["kind"], "hello", "phrase={}", phrase);
+        }
+        for phrase in ["cómo estás", "hola, cómo estás", "cómo andas", "qué tal estás Ada"] {
+            let intent = match_level0(phrase).expect(phrase);
+            assert_eq!(intent.action, "greeting", "phrase={}", phrase);
+            assert_eq!(intent.params["kind"], "how_are_you", "phrase={}", phrase);
+        }
+        for non_greeting in [
+            "hola, revisa mi calendario",
+            "cómo está el clima",
+            "hola, qué hora es",
+            "cómo funciona la relatividad",
+        ] {
+            if let Some(intent) = match_level0(non_greeting) {
+                assert_ne!(intent.action, "greeting", "should not match greeting: {}", non_greeting);
+            }
+        }
     }
 }

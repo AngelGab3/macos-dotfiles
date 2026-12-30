@@ -76,8 +76,8 @@ const sq = (s) => `'${String(s || '').replace(/'/g, "'\\''")}'`;
 export const className = css`
   bottom: 14px;
   right: 14px;
-  width: 230px;
-  height: 230px;
+  width: 248px;
+  height: 248px;
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", system-ui, sans-serif;
   font-size: 12px;
   line-height: 1.3;
@@ -101,27 +101,11 @@ export const className = css`
     pointer-events: none;
   }
 
-  /* Subtle decorative quarter-arc guide line */
-  .arc-ring-guide {
-    position: absolute;
-    bottom: 29px;
-    right: 29px;
-    border-top-left-radius: 999px;
-    border-top: 1px solid rgba(255, 255, 255, 0.08);
-    border-left: 1px solid rgba(255, 255, 255, 0.08);
-    pointer-events: none;
-    transition: border-color 220ms ease;
-  }
-
-  .arc-root.has-hover .arc-ring-guide {
-    border-color: rgba(255, 255, 255, 0.16);
-  }
-
-  /* Corner Hub Orb */
+  /* Discreet Hub Orb seated in the upper-left focus of the Q4 ╯ arc */
   .hub-wrap {
     position: absolute;
-    bottom: 8px;
-    right: 8px;
+    right: 124px;
+    bottom: 124px;
     display: flex;
     align-items: center;
     gap: 6px;
@@ -133,25 +117,25 @@ export const className = css`
     width: 22px;
     height: 22px;
     border-radius: 50%;
-    border: 1px solid rgba(255, 255, 255, 0.18);
-    background: rgba(14, 15, 20, 0.56);
-    backdrop-filter: blur(22px) saturate(160%);
-    -webkit-backdrop-filter: blur(22px) saturate(160%);
-    color: #f4f5f8;
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    background: rgba(14, 15, 20, 0.58);
+    backdrop-filter: blur(24px) saturate(170%);
+    -webkit-backdrop-filter: blur(24px) saturate(170%);
+    color: rgba(244, 245, 248, 0.88);
     font-size: 11px;
     display: inline-flex;
     align-items: center;
     justify-content: center;
     cursor: pointer;
     opacity: 0;
-    transform: translateX(4px);
-    transition: opacity 180ms ease, transform 180ms ease, background 140ms ease;
+    transform: translateX(6px) scale(0.92);
+    transition: opacity 190ms ease, transform 220ms cubic-bezier(0.34, 1.56, 0.64, 1), background 140ms ease;
     padding: 0;
   }
 
   .hub-wrap:hover .hub-refresh {
-    opacity: 0.85;
-    transform: translateX(0);
+    opacity: 0.9;
+    transform: translateX(0) scale(1);
   }
 
   .hub-refresh:hover {
@@ -161,40 +145,52 @@ export const className = css`
 
   .hub-orb {
     position: relative;
-    width: 42px;
-    height: 42px;
+    width: 38px;
+    height: 38px;
     border-radius: 50%;
     border: 1px solid rgba(255, 255, 255, 0.22);
-    background-color: rgba(14, 15, 20, 0.52);
+    background-color: rgba(14, 15, 20, 0.56);
     background-image: linear-gradient(
-      135deg,
+      140deg,
       rgba(255, 255, 255, 0.16) 0%,
-      rgba(255, 255, 255, 0.02) 55%,
-      rgba(255, 255, 255, 0.08) 100%
+      rgba(255, 255, 255, 0.02) 52%,
+      rgba(52, 211, 153, 0.08) 100%
     );
-    backdrop-filter: blur(28px) saturate(180%);
-    -webkit-backdrop-filter: blur(28px) saturate(180%);
+    backdrop-filter: blur(28px) saturate(185%);
+    -webkit-backdrop-filter: blur(28px) saturate(185%);
     box-shadow:
-      0 10px 28px rgba(0, 0, 0, 0.52),
-      inset 0 1px 0 rgba(255, 255, 255, 0.30);
+      0 10px 26px rgba(0, 0, 0, 0.50),
+      inset 0 1px 0 rgba(255, 255, 255, 0.30),
+      inset 0 -1px 0 rgba(255, 255, 255, 0.06);
     color: #f4f5f8;
     display: inline-flex;
     align-items: center;
     justify-content: center;
     cursor: pointer;
-    transition: transform 180ms ease, border-color 180ms ease, background-color 180ms ease;
+    transition: transform 240ms cubic-bezier(0.34, 1.56, 0.64, 1), border-color 180ms ease, box-shadow 220ms ease;
     padding: 0;
   }
 
+  .hub-orb.has-unread {
+    border-color: rgba(52, 211, 153, 0.56);
+    box-shadow:
+      0 10px 28px rgba(0, 0, 0, 0.54),
+      0 0 18px rgba(52, 211, 153, 0.22),
+      inset 0 1px 0 rgba(255, 255, 255, 0.32);
+  }
+
   .hub-orb:hover {
-    transform: scale(1.08);
+    transform: scale(1.10);
     border-color: rgba(255, 255, 255, 0.42);
-    background-color: rgba(24, 26, 34, 0.68);
+  }
+
+  .hub-orb.has-unread:hover {
+    border-color: rgba(52, 211, 153, 0.85);
   }
 
   .wa-icon {
-    width: 18px;
-    height: 18px;
+    width: 17px;
+    height: 17px;
     opacity: 0.90;
   }
 
@@ -202,26 +198,26 @@ export const className = css`
     position: absolute;
     top: -4px;
     right: -4px;
-    min-width: 17px;
-    height: 17px;
+    min-width: 16px;
+    height: 16px;
     padding: 0 4px;
     border-radius: 999px;
-    background: #f4f5f8;
-    color: #121318;
-    font-size: 9.5px;
-    font-weight: 700;
+    background: #34d399;
+    color: #071510;
+    font-size: 9px;
+    font-weight: 800;
     display: inline-flex;
     align-items: center;
     justify-content: center;
     line-height: 1;
-    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.55);
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.52), 0 0 10px rgba(52, 211, 153, 0.42);
   }
 
-  /* Floating Avatar Nodes along the Quarter-Arc */
+  /* Floating Avatar Nodes along the 4th-Quadrant ╯ Arc */
   .arc-node {
     position: absolute;
-    width: 44px;
-    height: 44px;
+    width: 46px;
+    height: 46px;
     pointer-events: auto;
     cursor: pointer;
     z-index: 12;
@@ -229,7 +225,7 @@ export const className = css`
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    transition: transform 190ms cubic-bezier(0.22, 1, 0.36, 1), z-index 0ms;
+    transition: transform 240ms cubic-bezier(0.34, 1.56, 0.64, 1), z-index 0ms;
   }
 
   .arc-node:hover,
@@ -240,33 +236,35 @@ export const className = css`
 
   .avatar-wrap {
     position: relative;
-    width: 40px;
-    height: 40px;
+    width: 42px;
+    height: 42px;
     flex-shrink: 0;
   }
 
   .avatar-img {
-    width: 40px;
-    height: 40px;
+    width: 42px;
+    height: 42px;
     border-radius: 50%;
     object-fit: cover;
     display: block;
-    border: 1.5px solid rgba(255, 255, 255, 0.28);
-    background: rgba(18, 20, 26, 0.72);
-    box-shadow: 0 8px 20px rgba(0, 0, 0, 0.48);
-    transition: border-color 160ms ease, box-shadow 160ms ease;
+    border: 1.5px solid rgba(255, 255, 255, 0.24);
+    background: rgba(16, 18, 24, 0.78);
+    box-shadow:
+      0 8px 22px rgba(0, 0, 0, 0.48),
+      0 0 0 1px rgba(255, 255, 255, 0.06);
+    transition: border-color 180ms ease, box-shadow 200ms ease;
   }
 
   .avatar-fallback {
-    width: 40px;
-    height: 40px;
+    width: 42px;
+    height: 42px;
     border-radius: 50%;
-    background: rgba(20, 22, 30, 0.74);
-    backdrop-filter: blur(18px) saturate(160%);
-    -webkit-backdrop-filter: blur(18px) saturate(160%);
-    border: 1.5px solid rgba(255, 255, 255, 0.28);
+    background: rgba(18, 20, 28, 0.78);
+    backdrop-filter: blur(20px) saturate(170%);
+    -webkit-backdrop-filter: blur(20px) saturate(170%);
+    border: 1.5px solid rgba(255, 255, 255, 0.24);
     box-shadow:
-      0 8px 20px rgba(0, 0, 0, 0.48),
+      0 8px 22px rgba(0, 0, 0, 0.48),
       inset 0 1px 0 rgba(255, 255, 255, 0.24);
     color: #f4f5f8;
     font-size: 12.5px;
@@ -275,33 +273,44 @@ export const className = css`
     align-items: center;
     justify-content: center;
     letter-spacing: 0.03em;
-    transition: border-color 160ms ease, box-shadow 160ms ease;
+    transition: border-color 180ms ease, box-shadow 200ms ease;
   }
 
   .arc-node.is-unread .avatar-img,
   .arc-node.is-unread .avatar-fallback {
-    border-color: rgba(255, 255, 255, 0.72);
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.56), 0 0 10px rgba(255, 255, 255, 0.16);
+    border-color: rgba(52, 211, 153, 0.78);
+    box-shadow:
+      0 8px 24px rgba(0, 0, 0, 0.56),
+      0 0 14px rgba(52, 211, 153, 0.26);
   }
 
   .arc-node.is-fav .avatar-img,
   .arc-node.is-fav .avatar-fallback {
-    border-color: rgba(255, 214, 107, 0.62);
-    box-shadow: 0 8px 22px rgba(0, 0, 0, 0.52), 0 0 12px rgba(255, 214, 107, 0.22);
+    border-color: rgba(251, 191, 36, 0.70);
+    box-shadow:
+      0 8px 22px rgba(0, 0, 0, 0.52),
+      0 0 14px rgba(251, 191, 36, 0.22);
   }
 
   .arc-node:hover .avatar-img,
   .arc-node.is-active .avatar-img,
   .arc-node:hover .avatar-fallback,
   .arc-node.is-active .avatar-fallback {
-    border-color: rgba(255, 255, 255, 0.90);
+    border-color: rgba(255, 255, 255, 0.88);
+  }
+
+  .arc-node.is-unread:hover .avatar-img,
+  .arc-node.is-unread.is-active .avatar-img,
+  .arc-node.is-unread:hover .avatar-fallback,
+  .arc-node.is-unread.is-active .avatar-fallback {
+    border-color: #34d399;
   }
 
   .arc-node.is-fav:hover .avatar-img,
   .arc-node.is-fav.is-active .avatar-img,
   .arc-node.is-fav:hover .avatar-fallback,
   .arc-node.is-fav.is-active .avatar-fallback {
-    border-color: #ffd66b;
+    border-color: #fbbf24;
   }
 
   .fav-dot {
@@ -310,8 +319,8 @@ export const className = css`
     left: -3px;
     font-size: 10px;
     line-height: 1;
-    color: #ffd66b;
-    text-shadow: 0 0 7px rgba(255, 214, 107, 0.85), 0 1px 3px rgba(0, 0, 0, 0.75);
+    color: #fbbf24;
+    text-shadow: 0 0 8px rgba(251, 191, 36, 0.85), 0 1px 3px rgba(0, 0, 0, 0.78);
     pointer-events: none;
   }
 
@@ -323,66 +332,67 @@ export const className = css`
     height: 16px;
     padding: 0 4px;
     border-radius: 999px;
-    background: #f4f5f8;
-    color: #121318;
+    background: #34d399;
+    color: #071510;
     font-size: 9px;
-    font-weight: 700;
+    font-weight: 800;
     display: inline-flex;
     align-items: center;
     justify-content: center;
     line-height: 1;
-    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.55);
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.55), 0 0 8px rgba(52, 211, 153, 0.35);
   }
 
+  /* Name pill positioned slightly above-left so bottom-edge avatars never clip */
   .name-pill {
     position: absolute;
-    top: calc(100% - 3px);
+    bottom: calc(100% + 4px);
     left: 50%;
-    transform: translateX(-50%) translateY(-3px);
-    max-width: 78px;
-    padding: 2px 6px;
+    transform: translateX(-56%) translateY(4px);
+    max-width: 84px;
+    padding: 2.5px 7px;
     border-radius: 999px;
-    background: rgba(14, 15, 20, 0.58);
-    backdrop-filter: blur(14px) saturate(160%);
-    -webkit-backdrop-filter: blur(14px) saturate(160%);
-    border: 1px solid rgba(255, 255, 255, 0.14);
+    background: rgba(12, 14, 20, 0.76);
+    backdrop-filter: blur(18px) saturate(180%);
+    -webkit-backdrop-filter: blur(18px) saturate(180%);
+    border: 1px solid rgba(255, 255, 255, 0.16);
     color: #f4f5f8;
     font-size: 9.2px;
-    font-weight: 500;
+    font-weight: 550;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.36);
+    box-shadow: 0 6px 14px rgba(0, 0, 0, 0.42);
     pointer-events: none;
     opacity: 0;
-    transition: opacity 150ms ease, transform 150ms ease;
+    transition: opacity 150ms ease, transform 200ms cubic-bezier(0.34, 1.56, 0.64, 1);
   }
 
   .arc-node:hover .name-pill,
   .arc-node.is-active .name-pill {
     opacity: 1;
-    transform: translateX(-50%) translateY(0);
+    transform: translateX(-56%) translateY(0);
   }
 
   .arc-node.is-unread .name-pill {
     font-weight: 650;
-    border-color: rgba(255, 255, 255, 0.30);
+    border-color: rgba(52, 211, 153, 0.38);
   }
 
-  /* Hover Conversation Popover (anchored dynamically to the hovered avatar) */
+  /* macOS / iMessage-style Liquid Glass Chat Popover */
   .popover-wrap {
     position: absolute;
-    width: 298px;
+    width: 308px;
     padding-right: 16px;
     pointer-events: auto;
     z-index: 40;
-    transition: right 200ms cubic-bezier(0.22, 1, 0.36, 1), bottom 200ms cubic-bezier(0.22, 1, 0.36, 1);
+    transition: right 220ms cubic-bezier(0.22, 1, 0.36, 1), bottom 220ms cubic-bezier(0.22, 1, 0.36, 1);
   }
 
   @keyframes waPopIn {
     from {
       opacity: 0;
-      transform: translateX(8px) scale(0.95);
+      transform: translateX(10px) scale(0.94);
     }
     to {
       opacity: 1;
@@ -393,26 +403,26 @@ export const className = css`
   .chat-popover {
     position: relative;
     overflow: visible;
-    border-radius: 16px;
-    background-color: rgba(14, 15, 20, 0.80);
-    backdrop-filter: blur(40px) saturate(190%) brightness(1.06);
-    -webkit-backdrop-filter: blur(40px) saturate(190%) brightness(1.06);
-    border: 1px solid rgba(255, 255, 255, 0.22);
+    border-radius: 18px;
+    background-color: rgba(12, 14, 20, 0.82);
+    backdrop-filter: blur(44px) saturate(200%) brightness(1.06);
+    -webkit-backdrop-filter: blur(44px) saturate(200%) brightness(1.06);
+    border: 1px solid rgba(255, 255, 255, 0.20);
     box-shadow:
-      0 22px 54px rgba(0, 0, 0, 0.62),
+      0 24px 58px rgba(0, 0, 0, 0.66),
       inset 0 1px 0 rgba(255, 255, 255, 0.30),
-      inset 0 -1px 0 rgba(255, 255, 255, 0.08);
+      inset 0 -1px 0 rgba(255, 255, 255, 0.06);
     background-image: linear-gradient(
       145deg,
-      rgba(255, 255, 255, 0.12) 0%,
-      rgba(255, 255, 255, 0.02) 48%,
-      rgba(255, 255, 255, 0.06) 100%
+      rgba(255, 255, 255, 0.11) 0%,
+      rgba(255, 255, 255, 0.015) 48%,
+      rgba(52, 211, 153, 0.04) 100%
     );
-    animation: waPopIn 160ms cubic-bezier(0.22, 1, 0.36, 1);
+    animation: waPopIn 200ms cubic-bezier(0.34, 1.4, 0.64, 1);
   }
 
   .pop-inner {
-    border-radius: 16px;
+    border-radius: 18px;
     overflow: hidden;
   }
 
@@ -422,11 +432,11 @@ export const className = css`
     width: 10px;
     height: 10px;
     transform: rotate(45deg);
-    background: rgba(14, 15, 20, 0.84);
-    border-top: 1px solid rgba(255, 255, 255, 0.22);
-    border-right: 1px solid rgba(255, 255, 255, 0.22);
+    background: rgba(12, 14, 20, 0.86);
+    border-top: 1px solid rgba(255, 255, 255, 0.20);
+    border-right: 1px solid rgba(255, 255, 255, 0.20);
     pointer-events: none;
-    transition: bottom 200ms cubic-bezier(0.22, 1, 0.36, 1);
+    transition: bottom 220ms cubic-bezier(0.22, 1, 0.36, 1);
   }
 
   .pop-header {
@@ -434,34 +444,44 @@ export const className = css`
     align-items: center;
     justify-content: space-between;
     gap: 8px;
-    padding: 10px 11px;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.10);
+    padding: 11px 12px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
   }
 
   .pop-head-left {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: 9px;
     min-width: 0;
     flex: 1;
   }
 
   .pop-avatar-img {
-    width: 28px;
-    height: 28px;
+    width: 30px;
+    height: 30px;
     border-radius: 50%;
     object-fit: cover;
-    border: 1px solid rgba(255, 255, 255, 0.25);
+    border: 1.25px solid rgba(255, 255, 255, 0.24);
     flex-shrink: 0;
   }
 
+  .pop-avatar-img.is-unread,
+  .pop-avatar-fallback.is-unread {
+    border-color: rgba(52, 211, 153, 0.78);
+  }
+
+  .pop-avatar-img.is-fav,
+  .pop-avatar-fallback.is-fav {
+    border-color: rgba(251, 191, 36, 0.72);
+  }
+
   .pop-avatar-fallback {
-    width: 28px;
-    height: 28px;
+    width: 30px;
+    height: 30px;
     border-radius: 50%;
-    background: rgba(255, 255, 255, 0.15);
-    border: 1px solid rgba(255, 255, 255, 0.25);
-    font-size: 10px;
+    background: rgba(255, 255, 255, 0.14);
+    border: 1.25px solid rgba(255, 255, 255, 0.24);
+    font-size: 10.5px;
     font-weight: 700;
     display: flex;
     align-items: center;
@@ -473,34 +493,51 @@ export const className = css`
     min-width: 0;
     display: flex;
     flex-direction: column;
+    gap: 1px;
   }
 
   .pop-name {
-    font-size: 12px;
-    font-weight: 600;
+    font-size: 12.5px;
+    font-weight: 650;
+    letter-spacing: -0.01em;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
   }
 
   .pop-sub {
-    font-size: 9.5px;
-    opacity: 0.56;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 9.8px;
+    opacity: 0.60;
+  }
+
+  .pop-status-dot {
+    width: 5px;
+    height: 5px;
+    border-radius: 999px;
+    flex-shrink: 0;
+    background: #34d399;
+  }
+
+  .pop-status-dot.is-fav {
+    background: #fbbf24;
   }
 
   .pop-actions {
     display: flex;
     align-items: center;
-    gap: 4px;
+    gap: 5px;
     flex-shrink: 0;
   }
 
   .star-btn {
     background: rgba(255, 255, 255, 0.06);
     border: 1px solid rgba(255, 255, 255, 0.14);
-    border-radius: 8px;
+    border-radius: 999px;
     color: #f4f5f8;
-    font-size: 14px;
+    font-size: 13px;
     line-height: 1;
     width: 26px;
     height: 26px;
@@ -509,49 +546,63 @@ export const className = css`
     align-items: center;
     justify-content: center;
     cursor: pointer;
-    opacity: 0.72;
-    transition: opacity 130ms ease, transform 130ms ease, background 130ms ease, border-color 130ms ease, color 130ms ease;
+    opacity: 0.78;
+    transition: opacity 130ms ease, transform 180ms cubic-bezier(0.34, 1.56, 0.64, 1), background 130ms ease, border-color 130ms ease, color 130ms ease;
   }
 
   .star-btn:hover {
     opacity: 1;
-    background: rgba(255, 255, 255, 0.15);
-    transform: scale(1.06);
+    background: rgba(255, 255, 255, 0.14);
+    transform: scale(1.08);
   }
 
   .star-btn.is-fav {
-    color: #ffd66b;
-    border-color: rgba(255, 214, 107, 0.45);
-    background: rgba(255, 214, 107, 0.14);
-    text-shadow: 0 0 8px rgba(255, 214, 107, 0.55);
+    color: #fbbf24;
+    border-color: rgba(251, 191, 36, 0.45);
+    background: rgba(251, 191, 36, 0.14);
+    text-shadow: 0 0 8px rgba(251, 191, 36, 0.55);
     opacity: 1;
   }
 
   .open-btn {
     background: rgba(255, 255, 255, 0.10);
-    border: 1px solid rgba(255, 255, 255, 0.18);
-    border-radius: 8px;
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    border-radius: 999px;
     color: #f4f5f8;
     font-family: inherit;
     font-size: 10.5px;
-    font-weight: 500;
+    font-weight: 550;
     height: 26px;
-    padding: 0 8px;
+    padding: 0 10px;
     cursor: pointer;
-    transition: background 130ms ease;
+    transition: background 140ms ease, border-color 140ms ease;
   }
 
   .open-btn:hover {
-    background: rgba(255, 255, 255, 0.22);
+    background: rgba(52, 211, 153, 0.22);
+    border-color: rgba(52, 211, 153, 0.44);
   }
 
   .pop-body {
-    max-height: 250px;
+    max-height: 256px;
     overflow-y: auto;
-    padding: 10px 10px 11px 10px;
+    padding: 11px 11px 12px 11px;
     display: flex;
     flex-direction: column;
     gap: 6px;
+  }
+
+  .pop-body::-webkit-scrollbar {
+    width: 4px;
+  }
+
+  .pop-body::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  .pop-body::-webkit-scrollbar-thumb {
+    background: rgba(255, 255, 255, 0.18);
+    border-radius: 999px;
   }
 
   .bubble-row {
@@ -566,24 +617,25 @@ export const className = css`
 
   .bubble {
     max-width: 86%;
-    border-radius: 11px;
-    padding: 6px 9px 5px 9px;
+    border-radius: 14px 14px 14px 4px;
+    padding: 7px 10px 5.5px 10px;
     background: rgba(255, 255, 255, 0.09);
-    border: 1px solid rgba(255, 255, 255, 0.08);
-    font-size: 11px;
-    line-height: 1.35;
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    font-size: 11.4px;
+    line-height: 1.38;
     word-break: break-word;
   }
 
   .bubble-row.from-me .bubble {
-    background: rgba(255, 255, 255, 0.20);
-    border-color: rgba(255, 255, 255, 0.18);
+    border-radius: 14px 14px 4px 14px;
+    background: rgba(52, 211, 153, 0.18);
+    border-color: rgba(52, 211, 153, 0.30);
   }
 
   .bubble-sender {
     font-size: 9.5px;
     font-weight: 600;
-    opacity: 0.65;
+    color: rgba(52, 211, 153, 0.88);
     margin-bottom: 2px;
   }
 
@@ -592,6 +644,7 @@ export const className = css`
     opacity: 0.48;
     text-align: right;
     margin-top: 2px;
+    font-variant-numeric: tabular-nums;
   }
 
   /* Compact corner fallback card for errors / permissions / empty */
@@ -660,10 +713,13 @@ const WhatsAppIcon = () => (
 
 const ChatAvatar = ({ chat, size = 'arc' }) => {
   const isPop = size === 'pop';
+  const statusCls = isPop
+    ? `${Number(chat.unread || 0) > 0 ? ' is-unread' : ''}${chat.is_favorite ? ' is-fav' : ''}`
+    : '';
   if (chat.avatar) {
     return (
       <img
-        className={isPop ? 'pop-avatar-img' : 'avatar-img'}
+        className={(isPop ? 'pop-avatar-img' : 'avatar-img') + statusCls}
         src={chat.avatar}
         alt=""
         draggable={false}
@@ -671,7 +727,7 @@ const ChatAvatar = ({ chat, size = 'arc' }) => {
     );
   }
   return (
-    <div className={isPop ? 'pop-avatar-fallback' : 'avatar-fallback'}>
+    <div className={(isPop ? 'pop-avatar-fallback' : 'avatar-fallback') + statusCls}>
       {chat.initials || '?'}
     </div>
   );
@@ -771,18 +827,18 @@ const WhatsAppWidget = ({ output, error, dispatch }) => {
 
   const visibleChats = chats.slice(0, 6);
   const count = visibleChats.length;
-  const radius = count <= 4 ? 148 : 166;
-  const hubRight = 29;
-  const hubBottom = 29;
-  const startDeg = 85;
-  const endDeg = 5;
+  // 4th-quadrant ╯ arc hugging the bottom-right corner
+  const cornerPad = 24;
+  const radius = count <= 4 ? 156 : 176;
+  const startDeg = 4;
+  const endDeg = 86;
 
   const nodes = visibleChats.map((chat, idx) => {
     const key = chat.jid || String(chat.pk || idx);
-    const angleDeg = count === 1 ? 45 : startDeg - (idx * (startDeg - endDeg)) / (count - 1);
+    const angleDeg = count === 1 ? 45 : startDeg + (idx * (endDeg - startDeg)) / (count - 1);
     const rad = (angleDeg * Math.PI) / 180;
-    const cx = hubRight + radius * Math.cos(rad);
-    const cy = hubBottom + radius * Math.sin(rad);
+    const cx = cornerPad + radius * (1 - Math.cos(rad));
+    const cy = cornerPad + radius * (1 - Math.sin(rad));
     return { chat, key, cx, cy };
   });
 
@@ -791,10 +847,10 @@ const WhatsAppWidget = ({ output, error, dispatch }) => {
     : null;
   const activeChat = activeNode ? activeNode.chat : null;
 
-  const popRight = activeNode ? Math.round(activeNode.cx + 22) : 0;
-  const popBottom = activeNode ? Math.round(Math.max(10, activeNode.cy - 34)) : 0;
+  const popRight = activeNode ? Math.max(216, Math.round(activeNode.cx + 34)) : 0;
+  const popBottom = activeNode ? Math.round(Math.max(10, Math.min(180, activeNode.cy - 44))) : 0;
   const caretBottom = activeNode
-    ? Math.round(Math.max(18, Math.min(200, activeNode.cy - popBottom)))
+    ? Math.round(Math.max(18, Math.min(210, activeNode.cy - popBottom)))
     : 24;
 
   const activeMsgs = activeChat
@@ -807,13 +863,7 @@ const WhatsAppWidget = ({ output, error, dispatch }) => {
 
   return (
     <div className={`arc-root${activeChat ? ' has-hover' : ''}`}>
-      {/* Decorative faint quarter-arc */}
-      <div
-        className="arc-ring-guide"
-        style={{ width: `${radius}px`, height: `${radius}px` }}
-      />
-
-      {/* Full conversation popover anchored dynamically next to the hovered avatar */}
+      {/* Full conversation popover anchored cleanly to the left of the arc */}
       {activeChat ? (
         <div
           className="popover-wrap"
@@ -830,8 +880,15 @@ const WhatsAppWidget = ({ output, error, dispatch }) => {
                   <div className="pop-meta">
                     <div className="pop-name">{activeChat.name}</div>
                     <div className="pop-sub">
-                      {activeChat.time_label || ''}
-                      {activeChat.is_favorite ? ' · Favorito de Ada' : activeChat.is_pinned ? ' · Fijado' : ''}
+                      {activeChat.is_favorite ? (
+                        <span className="pop-status-dot is-fav" />
+                      ) : Number(activeChat.unread || 0) > 0 ? (
+                        <span className="pop-status-dot" />
+                      ) : null}
+                      <span>
+                        {activeChat.time_label || ''}
+                        {activeChat.is_favorite ? ' · Favorito de Ada' : activeChat.is_pinned ? ' · Fijado' : ''}
+                      </span>
                     </div>
                   </div>
                 </div>
@@ -879,7 +936,7 @@ const WhatsAppWidget = ({ output, error, dispatch }) => {
         </div>
       ) : null}
 
-      {/* Floating avatars arranged in a quarter-circle arc (top-right to bottom-left) */}
+      {/* Floating avatars arranged along the 4th-quadrant ╯ arc */}
       {nodes.map(({ chat, key, cx, cy }) => {
         const unread = Number(chat.unread || 0);
         const isFav = Boolean(chat.is_favorite);
@@ -889,7 +946,7 @@ const WhatsAppWidget = ({ output, error, dispatch }) => {
           <div
             key={key}
             className={`arc-node${unread > 0 ? ' is-unread' : ''}${isFav ? ' is-fav' : ''}${isActive ? ' is-active' : ''}`}
-            style={{ right: `${cx - 22}px`, bottom: `${cy - 22}px` }}
+            style={{ right: `${cx - 23}px`, bottom: `${cy - 23}px` }}
             onMouseEnter={() => {
               cancelClose();
               setHoveredKey(key);
@@ -907,7 +964,7 @@ const WhatsAppWidget = ({ output, error, dispatch }) => {
         );
       })}
 
-      {/* Corner Hub Orb */}
+      {/* Discreet Hub Orb seated inside the concave focus of the ╯ arc */}
       <div className="hub-wrap">
         <button
           className="hub-refresh"
@@ -917,7 +974,7 @@ const WhatsAppWidget = ({ output, error, dispatch }) => {
           ↻
         </button>
         <button
-          className="hub-orb"
+          className={`hub-orb${unreadTotal > 0 ? ' has-unread' : ''}`}
           title="Abrir WhatsApp"
           onClick={() => execAction("wa-open-chat ''")}
         >

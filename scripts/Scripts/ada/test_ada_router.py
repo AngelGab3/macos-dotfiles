@@ -232,7 +232,7 @@ class TestEndToEndRoutingMocked(unittest.TestCase):
                 return _cp("Status: running\n")
             if "--model" in args:
                 model = args[args.index("--model") + 1]
-                if model == "gemini-4-hydrogen-low":
+                if model == "gemini-helium-low":
                     return _cp(json.dumps({
                         "conversation_id": "conv-123",
                         "status": "SUCCESS",
@@ -259,7 +259,7 @@ class TestEndToEndRoutingMocked(unittest.TestCase):
         )
         self.assertTrue(r1["ok"])
         self.assertEqual(r1["tier"], 1)
-        self.assertEqual(r1["model"], "gemini-4-hydrogen-low")
+        self.assertEqual(r1["model"], "gemini-helium-low")
         self.assertEqual(r1["conversation_id"], "conv-123")
 
         # Turn 2: Escalate to Level 2 (should pass --resume conv-123 and fall back from orchestrator to neon-high)
@@ -433,7 +433,7 @@ class TestWarmAgySession(unittest.TestCase):
                     pass
 
             sess = ada_router.WarmAgySession(
-                {"agy_bin": "agy", "level1_model": "gemini-4-hydrogen-low", "agent": "ada", "session_ttl_seconds": 900, "memory_path": str(Path(td) / "memoria.md")},
+                {"agy_bin": "agy", "level1_model": "gemini-helium-low", "agent": "ada", "session_ttl_seconds": 900, "memory_path": str(Path(td) / "memoria.md")},
                 session_path=sp,
                 popen_fn=FakeProc,
                 runner=lambda *a, **kw: _cp(""),

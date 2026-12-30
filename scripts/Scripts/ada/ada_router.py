@@ -5,7 +5,7 @@ Levels:
   - Level 0 (local): Deterministic sub-50ms execution for trivial Sequoia / macOS
     commands (Pomodoro, Reading Mode, Social Lock, Volume, YouTube Audio, Wallpaper,
     Audio/EQ/Find Buds, Time/Date, Battery, Session reset). Zero tokens.
-  - Level 1 (fast): Persistent shared `agy server` on `gemini-4-hydrogen-low`
+  - Level 1 (fast): Persistent shared `agy server` on `gemini-helium-low`
     with `--agent ada`, automatic session continuity (`--resume`), and concise
     voice-friendly Spanish responses.
   - Level 2 (deep): Explicit escalation via `--deep` or voice phrases ("modo profundo",
@@ -65,7 +65,7 @@ DEFAULT_ROUTINES: dict[str, list[dict[str, Any]]] = {
 }
 
 DEFAULT_CONFIG: dict[str, Any] = {
-    "level1_model": "gemini-4-hydrogen-low",
+    "level1_model": "gemini-helium-low",
     "level2_model": "gemini-pro-orchestrator-neon",
     "level2_fallback_model": "gemini-4-neon-high",
     "agent": "",
@@ -2075,7 +2075,7 @@ class WarmAgySession:
 
     def _build_cmd(self, use_agent: bool) -> list[str]:
         agy_bin = str(self.cfg.get("agy_bin") or "agy")
-        model = str(self.cfg.get("level1_model") or "gemini-4-hydrogen-low")
+        model = str(self.cfg.get("level1_model") or "gemini-helium-low")
         cmd = [
             agy_bin,
             "--model",
@@ -2274,7 +2274,7 @@ class WarmAgySession:
                                 {
                                     "conversation_id": conv_id,
                                     "last_tier": 1,
-                                    "last_model": str(self.cfg.get("level1_model") or "gemini-4-hydrogen-low"),
+                                    "last_model": str(self.cfg.get("level1_model") or "gemini-helium-low"),
                                     "last_prompt": prompt,
                                 },
                                 path=self.session_path,
@@ -2441,7 +2441,7 @@ def run_worker_loop(cfg: dict[str, Any], session_path: Path = SESSION_PATH) -> i
                             "event": "result",
                             "ok": True,
                             "tier": 1,
-                            "model": str(cfg.get("level1_model") or "gemini-4-hydrogen-low"),
+                            "model": str(cfg.get("level1_model") or "gemini-helium-low"),
                             "conversation_id": conv_id,
                             "display_text": display_text,
                             "spoken_text": spoken_text,

@@ -23,7 +23,7 @@ mkdir -p "$LAUNCH_AGENTS_DIR" "$LOG_DIR" "$CONFIG_DIR"
 if [ ! -f "$CONFIG_DIR/config.json" ]; then
     cat > "$CONFIG_DIR/config.json" <<JSON
 {
-  "level1_model": "gemini-4-hydrogen-low",
+  "level1_model": "gemini-helium-low",
   "level2_model": "gemini-pro-orchestrator-neon",
   "level2_fallback_model": "gemini-4-neon-high",
   "agent": "",
