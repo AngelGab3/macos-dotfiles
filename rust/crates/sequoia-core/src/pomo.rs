@@ -8,6 +8,168 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
 pub const POMO_STATE_FILE: &str = "/tmp/pomodoro_state.json";
+pub const CLOCK_TOOLS_STATE_FILE: &str = "/tmp/sequoia_clock_tools.json";
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TimerState {
+    #[serde(default = "default_timer_duration")]
+    pub duration: i64,
+    #[serde(default = "default_timer_duration")]
+    pub remaining: i64,
+    #[serde(default)]
+    pub running: bool,
+    #[serde(default)]
+    pub last_tick: Option<f64>,
+    #[serde(default)]
+    pub finished: bool,
+}
+
+fn default_timer_duration() -> i64 {
+    10 * 60
+}
+
+impl Default for TimerState {
+    fn default() -> Self {
+        Self {
+            duration: 10 * 60,
+            remaining: 10 * 60,
+            running: false,
+            last_tick: None,
+            finished: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct StopwatchState {
+    #[serde(default)]
+    pub elapsed: i64,
+    #[serde(default)]
+    pub running: bool,
+    #[serde(default)]
+    pub last_tick: Option<f64>,
+    #[serde(default)]
+    pub laps: Vec<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ClockToolsState {
+    #[serde(default = "default_clock_tab")]
+    pub active_tab: String,
+    #[serde(default)]
+    pub timer: TimerState,
+    #[serde(default)]
+    pub stopwatch: StopwatchState,
+}
+
+fn default_clock_tab() -> String {
+    "pomodoro".to_string()
+}
+
+impl Default for ClockToolsState {
+    fn default() -> Self {
+        Self {
+            active_tab: default_clock_tab(),
+            timer: TimerState::default(),
+            stopwatch: StopwatchState::default(),
+        }
+    }
+}
+
+pub fn clock_tools_file_path() -> PathBuf {
+    std::env::var_os("SEQUOIA_CLOCK_TOOLS_FILE")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(CLOCK_TOOLS_STATE_FILE))
+}
+
+pub fn load_clock_tools() -> ClockToolsState {
+    let path = clock_tools_file_path();
+    if let Ok(raw) = fs::read_to_string(&path) {
+        if let Ok(st) = serde_json::from_str::<ClockToolsState>(&raw) {
+            return st;
+        }
+    }
+    ClockToolsState::default()
+}
+
+pub fn save_clock_tools(data: &ClockToolsState) {
+    let path = clock_tools_file_path();
+    if let Ok(encoded) = serde_json::to_string(data) {
+        let _ = fs::write(path, encoded);
+    }
+}
+
+pub fn fmt_mmss(total_secs: i64) -> String {
+    let s = total_secs.max(0);
+    let h = s / 3600;
+    let m = (s % 3600) / 60;
+    let r = s % 60;
+    if h > 0 {
+        format!("{}:{:02}:{:02}", h, m, r)
+    } else {
+        format!("{:02}:{:02}", m, r)
+    }
+}
+
+pub fn play_sound_effect(name: &str) {
+    let script = scripts_dir().join("widgets").join("sound_kit.sh");
+    if !script.is_file() {
+        return;
+    }
+    let mut cmd = Command::new("/bin/bash");
+    cmd.arg(script)
+        .arg(name)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    unsafe {
+        cmd.pre_exec(|| {
+            libc::setsid();
+            Ok(())
+        });
+    }
+    let _ = cmd.spawn();
+}
+
+pub fn advance_clock_tools(data: &mut ClockToolsState, now: f64, announce: bool) {
+    if data.timer.running {
+        if let Some(last) = data.timer.last_tick {
+            let elapsed = (now - last) as i64;
+            if elapsed > 0 {
+                data.timer.last_tick = Some(last + elapsed as f64);
+                data.timer.remaining -= elapsed;
+                if data.timer.remaining <= 0 {
+                    data.timer.remaining = 0;
+                    data.timer.running = false;
+                    data.timer.last_tick = None;
+                    data.timer.finished = true;
+                    if announce {
+                        notify_macos("Timer", "¡Tiempo terminado!");
+                        play_sound_effect("focus_end");
+                    }
+                }
+            }
+        } else {
+            data.timer.last_tick = Some(now);
+        }
+    } else {
+        data.timer.last_tick = None;
+    }
+
+    if data.stopwatch.running {
+        if let Some(last) = data.stopwatch.last_tick {
+            let elapsed = (now - last) as i64;
+            if elapsed > 0 {
+                data.stopwatch.last_tick = Some(last + elapsed as f64);
+                data.stopwatch.elapsed += elapsed;
+            }
+        } else {
+            data.stopwatch.last_tick = Some(now);
+        }
+    } else {
+        data.stopwatch.last_tick = None;
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PomodoroState {
@@ -230,5 +392,25 @@ mod tests {
     fn test_paused_format() {
         let st = PomodoroState::default();
         assert_eq!(format_output(&st), "⏸ 25:00");
+    }
+
+    #[test]
+    fn test_clock_tools_timer_and_stopwatch() {
+        let mut tools = ClockToolsState::default();
+        tools.timer.duration = 60;
+        tools.timer.remaining = 10;
+        tools.timer.running = true;
+        tools.timer.last_tick = Some(100.0);
+
+        tools.stopwatch.running = true;
+        tools.stopwatch.last_tick = Some(100.0);
+
+        advance_clock_tools(&mut tools, 115.0, false);
+        assert_eq!(tools.timer.remaining, 0);
+        assert!(!tools.timer.running);
+        assert!(tools.timer.finished);
+        assert_eq!(tools.stopwatch.elapsed, 15);
+        assert_eq!(fmt_mmss(3661), "1:01:01");
+        assert_eq!(fmt_mmss(125), "02:05");
     }
 }

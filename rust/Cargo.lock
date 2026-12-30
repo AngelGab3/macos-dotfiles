@@ -1422,6 +1422,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "sequoia-doctor"
+version = "1.0.0"
+dependencies = [
+ "sequoia-core",
+ "serde",
+ "serde_json",
+ "ureq",
+]
+
+[[package]]
 name = "sequoia-fetch"
 version = "1.0.0"
 dependencies = [
@@ -1497,6 +1507,7 @@ name = "sequoia-pomo"
 version = "1.0.0"
 dependencies = [
  "sequoia-core",
+ "serde_json",
 ]
 
 [[package]]

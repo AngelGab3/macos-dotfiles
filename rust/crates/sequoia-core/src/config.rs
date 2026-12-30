@@ -82,6 +82,12 @@ pub struct AppConfig {
     pub excluded_calendars: Vec<String>,
     #[serde(default)]
     pub pinned_folders: Vec<String>,
+    #[serde(default)]
+    pub weather_lat: Option<f64>,
+    #[serde(default)]
+    pub weather_lon: Option<f64>,
+    #[serde(default)]
+    pub weather_city: String,
 }
 
 impl Default for AppConfig {
@@ -125,6 +131,9 @@ impl Default for AppConfig {
                 "Sugerencias de Siri".into(),
             ],
             pinned_folders: vec![],
+            weather_lat: None,
+            weather_lon: None,
+            weather_city: String::new(),
         }
     }
 }

@@ -716,6 +716,153 @@ OSA
     ada-reset)
         "$HOME/Scripts/ada/ada_ctl.sh" reset
         ;;
+    focus-toggle)
+        RES="$("$FETCH_BIN" focus-toggle 2>/dev/null || echo '{}')"
+        IS_ON="$(/usr/bin/python3 -c 'import json,sys; print("1" if json.loads(sys.argv[1]).get("focus_active") else "0")' "$RES" 2>/dev/null || echo "0")"
+        if [ "$IS_ON" = "1" ]; then
+            [ -x "$HOME/Scripts/widgets/sound_kit.sh" ] && "$HOME/Scripts/widgets/sound_kit.sh" focus_start >/dev/null 2>&1 || true
+            osascript -e 'display notification "Pomodoro + Lock + Caffeinate activos · animaciones en pausa" with title "Focus Mode ON"' >/dev/null 2>&1 || true
+        else
+            [ -x "$HOME/Scripts/widgets/sound_kit.sh" ] && "$HOME/Scripts/widgets/sound_kit.sh" tick >/dev/null 2>&1 || true
+            osascript -e 'display notification "Entorno restaurado" with title "Focus Mode OFF"' >/dev/null 2>&1 || true
+        fi
+        refresh_ubersicht sequoia-dock
+        refresh_ubersicht math-clock
+        refresh_ubersicht youtube-orb
+        ;;
+    focus-on)
+        "$FETCH_BIN" focus-on >/dev/null 2>&1 || true
+        [ -x "$HOME/Scripts/widgets/sound_kit.sh" ] && "$HOME/Scripts/widgets/sound_kit.sh" focus_start >/dev/null 2>&1 || true
+        refresh_ubersicht sequoia-dock
+        refresh_ubersicht math-clock
+        refresh_ubersicht youtube-orb
+        ;;
+    focus-off)
+        "$FETCH_BIN" focus-off >/dev/null 2>&1 || true
+        [ -x "$HOME/Scripts/widgets/sound_kit.sh" ] && "$HOME/Scripts/widgets/sound_kit.sh" tick >/dev/null 2>&1 || true
+        refresh_ubersicht sequoia-dock
+        refresh_ubersicht math-clock
+        refresh_ubersicht youtube-orb
+        ;;
+    idle-toggle)
+        "$FETCH_BIN" idle-toggle >/dev/null 2>&1 || true
+        [ -x "$HOME/Scripts/widgets/sound_kit.sh" ] && "$HOME/Scripts/widgets/sound_kit.sh" tick >/dev/null 2>&1 || true
+        refresh_ubersicht sequoia-dock
+        ;;
+    showcase-toggle)
+        RES="$("$FETCH_BIN" feature-toggle showcase_mode 2>/dev/null || echo '{}')"
+        IS_ON="$(/usr/bin/python3 -c 'import json,sys; print("1" if json.loads(sys.argv[1]).get("showcase_mode") else "0")' "$RES" 2>/dev/null || echo "0")"
+        if [ "$IS_ON" = "1" ]; then
+            osascript -e 'display notification "Datos sensibles ocultos en widgets" with title "Showcase Mode ON"' >/dev/null 2>&1 || true
+        else
+            osascript -e 'display notification "Vista real restaurada" with title "Showcase Mode OFF"' >/dev/null 2>&1 || true
+        fi
+        [ -x "$HOME/Scripts/widgets/sound_kit.sh" ] && "$HOME/Scripts/widgets/sound_kit.sh" tick >/dev/null 2>&1 || true
+        refresh_ubersicht sequoia-dock
+        refresh_ubersicht whatsapp
+        refresh_ubersicht quick-folders
+        refresh_ubersicht flashcards
+        ;;
+    quiet-toggle)
+        "$FETCH_BIN" feature-toggle quiet_mode >/dev/null 2>&1 || true
+        refresh_ubersicht sequoia-dock
+        ;;
+    feature-toggle)
+        KEY="${1:-}"
+        if [ -n "$KEY" ]; then
+            "$FETCH_BIN" feature-toggle "$KEY" >/dev/null 2>&1 || true
+            [ -x "$HOME/Scripts/widgets/sound_kit.sh" ] && "$HOME/Scripts/widgets/sound_kit.sh" tick >/dev/null 2>&1 || true
+            refresh_ubersicht sequoia-dock
+            refresh_ubersicht math-clock
+            refresh_ubersicht youtube-orb
+            refresh_ubersicht whatsapp
+            refresh_ubersicht quick-folders
+        fi
+        ;;
+    theme-apply)
+        PRESET="${1:-sequoia-monochrome-light}"
+        TINT="${2:-}"
+        if [ "$TINT" = "--tint" ]; then
+            /bin/bash "$HOME/Scripts/set_wallpaper.sh" --preset "$PRESET" --current --tint >/dev/null 2>&1 || true
+        else
+            /bin/bash "$HOME/Scripts/set_wallpaper.sh" --preset "$PRESET" --current >/dev/null 2>&1 || true
+        fi
+        refresh_ubersicht sequoia-dock
+        refresh_ubersicht math-clock
+        refresh_ubersicht youtube-orb
+        ;;
+    theme-cycle)
+        /bin/bash "$HOME/Scripts/set_wallpaper.sh" --cycle-theme >/dev/null 2>&1 || true
+        refresh_ubersicht sequoia-dock
+        refresh_ubersicht math-clock
+        refresh_ubersicht youtube-orb
+        ;;
+    wallpaper-set)
+        WALL_PATH="${1:-}"
+        if [ -n "$WALL_PATH" ] && [ -f "$WALL_PATH" ]; then
+            /bin/bash "$HOME/Scripts/set_wallpaper.sh" "$WALL_PATH" >/dev/null 2>&1 || true
+            refresh_ubersicht sequoia-dock
+            refresh_ubersicht math-clock
+        fi
+        ;;
+    workspace-go)
+        WS_ID="${1:-}"
+        if [ -n "$WS_ID" ]; then
+            /opt/homebrew/bin/aerospace workspace "$WS_ID" >/dev/null 2>&1 || true
+            refresh_ubersicht sequoia-dock
+        fi
+        ;;
+    timer-set)
+        SECS="${1:-600}"
+        "$POMO_BIN" timer set "$SECS" >/dev/null 2>&1 || true
+        refresh_ubersicht sequoia-dock
+        ;;
+    timer-toggle)
+        "$POMO_BIN" timer toggle >/dev/null 2>&1 || true
+        refresh_ubersicht sequoia-dock
+        ;;
+    timer-reset)
+        "$POMO_BIN" timer reset >/dev/null 2>&1 || true
+        refresh_ubersicht sequoia-dock
+        ;;
+    sw-toggle)
+        "$POMO_BIN" stopwatch toggle >/dev/null 2>&1 || true
+        refresh_ubersicht sequoia-dock
+        ;;
+    sw-reset)
+        "$POMO_BIN" stopwatch reset >/dev/null 2>&1 || true
+        refresh_ubersicht sequoia-dock
+        ;;
+    sw-lap)
+        "$POMO_BIN" stopwatch lap >/dev/null 2>&1 || true
+        refresh_ubersicht sequoia-dock
+        ;;
+    clock-tab)
+        TAB="${1:-pomodoro}"
+        "$POMO_BIN" tab "$TAB" >/dev/null 2>&1 || true
+        refresh_ubersicht sequoia-dock
+        ;;
+    quick-note)
+        pkill -f "quick_note_overlay" >/dev/null 2>&1 || true
+        COLORS="$("$FETCH_BIN" theme-colors 2>/dev/null || printf '#0e0f14\n#f4f5f8\n')"
+        BG="$(printf '%s\n' "$COLORS" | sed -n '1p')"
+        FG="$(printf '%s\n' "$COLORS" | sed -n '2p')"
+        if [ -x "$HOME/Scripts/widgets/quick_note_overlay" ]; then
+            "$HOME/Scripts/widgets/quick_note_overlay" "${BG:-#0e0f14}" "${FG:-#f4f5f8}" >/dev/null 2>&1 &
+        else
+            "$HOME/Scripts/widgets/actions.sh" open-daily-note
+        fi
+        ;;
+    clip-history)
+        if [ -d "/Applications/Raycast.app" ]; then
+            open "raycast://extensions/raycast/clipboard-history/clipboard-history" >/dev/null 2>&1 || true
+        else
+            osascript -e 'display notification "Instala Raycast para el historial de portapapeles" with title "Sequoia"' >/dev/null 2>&1 || true
+        fi
+        ;;
+    run-doctor)
+        "$HOME/Scripts/kitty_win.sh" --title "Sequoia Doctor" -o remember_window_size=no -o initial_window_width=102c -o initial_window_height=34c /bin/zsh -ilc "$HOME/Scripts/bin/sequoia-doctor; echo ''; read -k1 '?Presiona una tecla para cerrar...'"
+        ;;
     *)
         echo "Unknown action: $CMD" >&2
         exit 1

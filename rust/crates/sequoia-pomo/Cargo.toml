@@ -5,3 +5,4 @@ edition.workspace = true
 
 [dependencies]
 sequoia-core = { path = "../sequoia-core" }
+serde_json.workspace = true

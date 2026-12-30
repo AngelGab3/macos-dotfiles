@@ -290,6 +290,69 @@ pub fn build_catalog() -> Vec<Item> {
             "Mueve la ventana activa al workspace 1..10.",
         ),
         Item::new(
+            "Mi Mac",
+            "Alt + Q",
+            "Nota rápida (Overlay)",
+            "Captura una nota, tarea o fórmula LaTeX directo a tu nota diaria de hoy.",
+        )
+        .kind("cmd")
+        .run("$HOME/Scripts/widgets/actions.sh quick-note")
+        .bg(),
+        Item::new(
+            "Mi Mac",
+            "Alt + Z",
+            "Focus Mode integral",
+            "Activa/desactiva Pomodoro + Chrome Lock + Caffeinate y pausa animaciones.",
+        )
+        .kind("cmd")
+        .run("$HOME/Scripts/widgets/actions.sh focus-toggle")
+        .bg(),
+        Item::new(
+            "Mi Mac",
+            "Alt + P",
+            "Showcase Mode (Privacidad)",
+            "Oculta WhatsApp, calendario, tareas e IP real con datos demo limpios.",
+        )
+        .kind("cmd")
+        .run("$HOME/Scripts/widgets/actions.sh showcase-toggle")
+        .bg(),
+        Item::new(
+            "Mi Mac",
+            "Alt + T",
+            "Rotar tema curado",
+            "Alterna entre Sequoia Light, Bohr Noir, Nordic Chalk y Everforest.",
+        )
+        .kind("cmd")
+        .run("$HOME/Scripts/widgets/actions.sh theme-cycle")
+        .bg(),
+        Item::new(
+            "Mi Mac",
+            "Alt + O",
+            "Modo silencioso (DND)",
+            "Silencia avisos de Dynamic Island y micro-sonidos de la interfaz.",
+        )
+        .kind("cmd")
+        .run("$HOME/Scripts/widgets/actions.sh quiet-toggle")
+        .bg(),
+        Item::new(
+            "Mi Mac",
+            "Alt + C",
+            "Historial de portapapeles",
+            "Abre el historial de portapapeles en Raycast.",
+        )
+        .kind("cmd")
+        .run("$HOME/Scripts/widgets/actions.sh clip-history")
+        .bg(),
+        Item::new(
+            "Mi Mac",
+            "doctor",
+            "Sequoia Doctor (Diagnóstico)",
+            "Verifica symlinks, daemons, puertos, temas, fuentes y binarios Rust.",
+        )
+        .kind("cmd")
+        .run("$HOME/Scripts/bin/sequoia-doctor")
+        .pause(),
+        Item::new(
             "Ventanas",
             "Alt + R → h/j/k/l",
             "Redimensionar ventana",

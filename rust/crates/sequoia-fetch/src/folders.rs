@@ -152,6 +152,40 @@ pub fn fetch_folders(cfg: &AppConfig) -> Vec<FolderEntry> {
 }
 
 pub fn build_folders_payload(cfg: &AppConfig, force: bool) -> Value {
+    if sequoia_core::features::load_features().showcase_mode {
+        let home = home_dir();
+        let demo = vec![
+            FolderEntry {
+                name: "Geometry_and_Physics".into(),
+                path: home.join("Documents/Geometry_and_Physics").to_string_lossy().into_owned(),
+                parent: "~/Documents".into(),
+                source: "showcase".into(),
+            },
+            FolderEntry {
+                name: "Linux".into(),
+                path: home.join("Documents/Linux").to_string_lossy().into_owned(),
+                parent: "~/Documents".into(),
+                source: "showcase".into(),
+            },
+            FolderEntry {
+                name: "Notes".into(),
+                path: home.join("Notes").to_string_lossy().into_owned(),
+                parent: "~".into(),
+                source: "showcase".into(),
+            },
+            FolderEntry {
+                name: "Documents".into(),
+                path: home.join("Documents").to_string_lossy().into_owned(),
+                parent: "~".into(),
+                source: "showcase".into(),
+            },
+        ];
+        return json!({
+            "theme": load_theme(),
+            "folders": demo,
+            "showcase": true,
+        });
+    }
     let folders = cached_call("folders", 60.0, force, || Ok::<_, ()>(fetch_folders(cfg))).unwrap();
     json!({
         "theme": load_theme(),

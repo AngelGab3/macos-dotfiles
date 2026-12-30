@@ -20,7 +20,8 @@ const HIT_R = 66;
 
 export const refreshFrequency = 15000;
 
-export const command = 'cat "$HOME/.cache/wal/colors-ubersicht.json" 2>/dev/null || echo "{}"';
+export const command =
+  'PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:$HOME/.local/bin:$PATH" "$HOME/Scripts/bin/sequoia-fetch" ambient';
 
 const execAction = (args) => {
   run(
@@ -1370,12 +1371,14 @@ const ThumbBox = ({ src, fallback, size = 30, radius = 7, isRadio = false }) => 
 };
 
 const YouTubeOrbWidget = ({ output }) => {
-  let theme = {};
+  let ambient = {};
   try {
-    theme = JSON.parse(output || '{}') || {};
+    ambient = JSON.parse(output || '{}') || {};
   } catch (e) {
-    theme = {};
+    ambient = {};
   }
+  const theme = ambient.theme || ambient || {};
+  const freezeViz = Boolean(ambient.freeze_animations);
 
   const bgHex = theme.background || '#edeef2';
   const fgHex = theme.foreground || '#282930';
@@ -1413,6 +1416,8 @@ const YouTubeOrbWidget = ({ output }) => {
   const rootRef = useRef(null);
   const vizModeRef = useRef(vizMode);
   vizModeRef.current = vizMode;
+  const freezeVizRef = useRef(freezeViz);
+  freezeVizRef.current = freezeViz;
 
   useEffect(() => {
     const el = rootRef.current;
@@ -1549,6 +1554,11 @@ const YouTubeOrbWidget = ({ output }) => {
   const ensureLoopRef = useRef(null);
 
   const stepFrame = useCallback(() => {
+    if (freezeVizRef.current) {
+      applyRestViz();
+      rafRef.current = null;
+      return;
+    }
     const v = vizRef.current;
     const st = statusRef.current;
     const mode = vizModeRef.current;

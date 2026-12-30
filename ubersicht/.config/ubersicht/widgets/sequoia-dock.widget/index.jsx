@@ -1227,6 +1227,297 @@ export const className = css`
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
   }
+
+  /* ── Dynamic Island (Proactive Pill) ── */
+  .dock-stack {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .island-pill {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 9px;
+    max-width: 440px;
+    padding: 6px 10px 6px 12px;
+    border-radius: 999px;
+    background: rgba(12, 13, 18, 0.84);
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    backdrop-filter: blur(36px) saturate(190%);
+    -webkit-backdrop-filter: blur(36px) saturate(190%);
+    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.26);
+    color: #f4f5f8;
+    overflow: hidden;
+    animation: seqIslandIn 220ms cubic-bezier(0.2, 0.85, 0.2, 1);
+  }
+
+  @keyframes seqIslandIn {
+    from {
+      opacity: 0;
+      transform: translateY(8px) scale(0.95);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+    }
+  }
+
+  .island-title {
+    font-size: 11.5px;
+    font-weight: 500;
+    max-width: 220px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .island-meta {
+    font-size: 10.5px;
+    opacity: 0.58;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+
+  .island-progress {
+    position: absolute;
+    left: 14px;
+    right: 14px;
+    bottom: 0;
+    height: 1.5px;
+    background: rgba(255, 255, 255, 0.12);
+  }
+
+  .island-progress-fill {
+    height: 100%;
+    background: rgba(244, 245, 248, 0.78);
+    transition: width 400ms linear;
+  }
+
+  .island-close {
+    background: transparent;
+    border: none;
+    color: inherit;
+    opacity: 0.45;
+    font-size: 12px;
+    line-height: 1;
+    cursor: pointer;
+    padding: 0 3px;
+  }
+
+  .island-close:hover {
+    opacity: 0.95;
+  }
+
+  /* ── Workspaces & Privacy Pill ── */
+  .ws-strip {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 0 2px;
+  }
+
+  .ws-btn {
+    min-width: 20px;
+    height: 20px;
+    padding: 0 5px;
+    border: none;
+    border-radius: 7px;
+    background: transparent;
+    color: inherit;
+    font-family: inherit;
+    font-size: 10.5px;
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+    opacity: 0.46;
+    cursor: pointer;
+    transition: background 130ms ease, opacity 130ms ease;
+  }
+
+  .ws-btn:hover {
+    opacity: 0.9;
+    background: rgba(255, 255, 255, 0.08);
+  }
+
+  .ws-btn-active {
+    background: rgba(255, 255, 255, 0.18);
+    opacity: 1;
+    font-weight: 600;
+  }
+
+  .priv-dots {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    margin: 0 4px 0 2px;
+  }
+
+  .priv-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 999px;
+  }
+
+  .priv-mic { background: #f97316; }
+  .priv-screen { background: #ef4444; }
+  .priv-idle { background: #60a5fa; }
+  .priv-showcase { background: #a78bfa; }
+
+  /* ── Clock Tool Tabs ── */
+  .tab-bar {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 2px;
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.06);
+    margin-bottom: 10px;
+  }
+
+  .tab-btn {
+    border: none;
+    border-radius: 6px;
+    background: transparent;
+    color: inherit;
+    font-family: inherit;
+    font-size: 10.5px;
+    font-weight: 500;
+    padding: 3px 9px;
+    opacity: 0.62;
+    cursor: pointer;
+  }
+
+  .tab-btn-active {
+    background: rgba(255, 255, 255, 0.16);
+    opacity: 1;
+  }
+
+  .lap-list {
+    margin-top: 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    font-size: 10.5px;
+    opacity: 0.64;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* ── Weather SVG ── */
+  .weather-box {
+    margin-top: 10px;
+    padding-top: 9px;
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
+  }
+
+  .weather-hdr {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    margin-bottom: 5px;
+  }
+
+  .weather-temp {
+    font-size: 16px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* ── Settings / Appearance Popover ── */
+  .theme-grid {
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    gap: 6px;
+    margin-bottom: 10px;
+  }
+
+  .theme-chip {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    padding: 6px 3px;
+    border-radius: 9px;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    background: rgba(255, 255, 255, 0.04);
+    color: inherit;
+    font-family: inherit;
+    font-size: 9px;
+    cursor: pointer;
+    transition: border-color 140ms ease, background 140ms ease;
+  }
+
+  .theme-chip:hover {
+    background: rgba(255, 255, 255, 0.09);
+  }
+
+  .theme-chip-active {
+    border-color: rgba(255, 255, 255, 0.62);
+    background: rgba(255, 255, 255, 0.12);
+  }
+
+  .theme-swatch {
+    width: 24px;
+    height: 14px;
+    border-radius: 4px;
+    border: 1px solid rgba(255, 255, 255, 0.25);
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    padding-right: 3px;
+  }
+
+  .theme-swatch-dot {
+    width: 5px;
+    height: 5px;
+    border-radius: 999px;
+  }
+
+  .toggle-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 5px;
+  }
+
+  .toggle-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 4.5px 7px;
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid rgba(255, 255, 255, 0.06);
+    color: inherit;
+    font-family: inherit;
+    font-size: 10.5px;
+    cursor: pointer;
+    text-align: left;
+  }
+
+  .toggle-row:hover {
+    background: rgba(255, 255, 255, 0.09);
+  }
+
+  .toggle-row-on {
+    border-color: rgba(52, 211, 153, 0.42);
+    background: rgba(52, 211, 153, 0.10);
+  }
+
+  .wall-strip {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    margin-top: 6px;
+  }
+
+  .dock-temp {
+    font-size: 11px;
+    font-weight: 500;
+    opacity: 0.62;
+    font-variant-numeric: tabular-nums;
+    padding-right: 5px;
+  }
 `;
 
 const Sparkline = ({ values, id, width = 128, height = 34 }) => {
@@ -2017,7 +2308,107 @@ export const render = ({ output, error, dispatch }) => {
     );
   }
 
+  return <SequoiaDock data={data} dispatch={dispatch} />;
+};
+
+const WeatherMiniChart = ({ weather }) => {
+  if (!weather || !weather.ok) return null;
+  const pts = Array.isArray(weather.hourly) ? weather.hourly.slice(0, 12) : [];
+  const W = 250;
+  const H = 36;
+  const temps = pts.map((p) => Number(p.temp) || 0);
+  const minT = temps.length ? Math.min(...temps) : 0;
+  const maxT = temps.length ? Math.max(...temps) : 1;
+  const span = Math.max(1, maxT - minT);
+
+  const svgPts = pts
+    .map((p, i) => {
+      const x = pts.length > 1 ? (i / (pts.length - 1)) * W : W / 2;
+      const y = 6 + (1 - ((Number(p.temp) || 0) - minT) / span) * (H - 12);
+      return `${x.toFixed(1)},${y.toFixed(1)}`;
+    })
+    .join(' ');
+
+  return (
+    <div className="weather-box">
+      <div className="weather-hdr">
+        <div className="title-wrap">
+          <span className="weather-temp">{Math.round(weather.temp_c)}°</span>
+          <span className="subtitle">{weather.condition} · {weather.city}</span>
+        </div>
+        <span className="muted tabular">
+          ☀ {weather.sunrise} · ☾ {weather.sunset}
+        </span>
+      </div>
+      {pts.length >= 2 && (
+        <div>
+          <svg viewBox={`0 0 ${W} ${H}`} style={{ width: '100%', height: 34, display: 'block' }}>
+            {pts.map((p, i) => {
+              const pr = Number(p.precip_pct) || 0;
+              if (pr <= 0) return null;
+              const x = (i / (pts.length - 1)) * W;
+              const bh = Math.max(2, (pr / 100) * 14);
+              return (
+                <rect
+                  key={i}
+                  x={x - 3}
+                  y={H - bh}
+                  width={6}
+                  height={bh}
+                  rx={1.5}
+                  fill="rgba(96, 165, 250, 0.35)"
+                />
+              );
+            })}
+            <polyline
+              fill="none"
+              stroke="rgba(244, 245, 248, 0.78)"
+              strokeWidth="1.4"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              points={svgPts}
+            />
+          </svg>
+          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 9.2, opacity: 0.48 }}>
+            <span>{pts[0].hour} · {Math.round(pts[0].temp)}°</span>
+            <span>{pts[Math.floor(pts.length / 2)].hour} · {Math.round(pts[Math.floor(pts.length / 2)].temp)}°</span>
+            <span>{pts[pts.length - 1].hour} · {Math.round(pts[pts.length - 1].temp)}°</span>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
+
+const FEATURE_TOGGLES = [
+  { key: 'solar_clock', label: 'Reloj solar' },
+  { key: 'audio_clock', label: 'Bohr audio' },
+  { key: 'dynamic_island', label: 'Dynamic Island' },
+  { key: 'workspaces_pill', label: 'Workspaces' },
+  { key: 'weather_widget', label: 'Clima' },
+  { key: 'focus_unified', label: 'Focus integral' },
+  { key: 'showcase_mode', label: 'Showcase' },
+  { key: 'quiet_mode', label: 'Silencio' },
+  { key: 'ui_sounds', label: 'Sonidos' },
+  { key: 'idle_inhibit', label: 'Caffeinate' },
+];
+
+const SequoiaDock = ({ data, dispatch }) => {
+  const [dismissedIsland, setDismissedIsland] = useState(null);
+
   const theme = data.theme || {};
+  const features = data.features || {};
+  const weather = data.weather || { ok: false };
+  const workspaces = data.workspaces || { available: false, focused: '1', occupied: [] };
+  const privacy = data.privacy || {};
+  const appearance = data.appearance || { presets: [], wallpapers: [] };
+  const clockTools = data.clock_tools || {
+    active_tab: 'pomodoro',
+    timer: { remaining_fmt: '10:00', running: false, finished: false, duration: 600 },
+    stopwatch: { elapsed_fmt: '00:00', running: false, laps: [] },
+  };
+  const island = data.island && data.island.id !== dismissedIsland ? data.island : null;
+
   const dockStyle = {
     color: '#f4f5f8',
   };
@@ -2093,17 +2484,90 @@ export const render = ({ output, error, dispatch }) => {
   const svgW = Math.max(1, weeks.length) * (cell + gap) - gap;
   const svgH = 7 * (cell + gap) - gap;
 
+  const activeTab = clockTools.active_tab || 'pomodoro';
+  const timerTool = clockTools.timer || { remaining_fmt: '10:00', running: false, duration: 600 };
+  const swTool = clockTools.stopwatch || { elapsed_fmt: '00:00', running: false, laps: [] };
+  const focusActive = Boolean(features.focus_active);
+  const hasPrivacyDot =
+    Boolean(privacy.mic) ||
+    Boolean(privacy.screen) ||
+    Boolean(privacy.idle_inhibit) ||
+    Boolean(features.showcase_mode);
+
   return (
-    <div className="dock-bar" style={dockStyle}>
+    <div className="dock-stack">
+      {island && (
+        <div className="island-pill">
+          <span
+            className={`dot ${
+              island.level === 'warn' ? 'dot-warn' : island.level === 'live' ? 'dot-live' : ''
+            }`}
+          />
+          <span className="island-title">{island.title}</span>
+          {island.meta && <span className="island-meta">{island.meta}</span>}
+          {island.action && island.action_label && (
+            <button
+              className="ghost"
+              style={{ fontSize: 10.5, padding: '2px 7px' }}
+              onClick={() => execAction(island.action, dispatch, true)}
+            >
+              {island.action_label}
+            </button>
+          )}
+          <button
+            className="island-close"
+            title="Ocultar aviso"
+            onClick={() => setDismissedIsland(island.id)}
+          >
+            ×
+          </button>
+          {typeof island.progress === 'number' && (
+            <div className="island-progress">
+              <div
+                className="island-progress-fill"
+                style={{ width: `${Math.round(Math.max(0, Math.min(1, island.progress)) * 100)}%` }}
+              />
+            </div>
+          )}
+        </div>
+      )}
+
+      <div className="dock-bar" style={dockStyle}>
+        {features.workspaces_pill !== false && workspaces.available && (
+          <div style={{ display: 'inline-flex', alignItems: 'center' }}>
+            <div className="ws-strip">
+              {(workspaces.occupied || []).slice(0, 6).map((ws) => (
+                <button
+                  key={ws}
+                  className={`ws-btn ${workspaces.focused === ws ? 'ws-btn-active' : ''}`}
+                  title={`Workspace ${ws}`}
+                  onClick={() => execAction(`workspace-go ${sq(ws)}`, dispatch, true)}
+                >
+                  {ws}
+                </button>
+              ))}
+            </div>
+            {hasPrivacyDot && (
+              <div className="priv-dots">
+                {privacy.mic && <span className="priv-dot priv-mic" title="Micrófono activo" />}
+                {privacy.screen && <span className="priv-dot priv-screen" title="Pantalla capturada" />}
+                {privacy.idle_inhibit && <span className="priv-dot priv-idle" title="Caffeinate activo" />}
+                {features.showcase_mode && <span className="priv-dot priv-showcase" title="Showcase Mode (privacidad)" />}
+              </div>
+            )}
+            <span className="dock-sep" style={{ margin: '0 4px' }} />
+          </div>
+        )}
+
       {/* 1. ENFOQUE */}
       <div className="dock-item">
         <div className="popover-wrap">
           <div className="popover-card popover-card-narrow" style={popStyle}>
             <div className="card-header">
               <div className="title-wrap">
-                <span className={`dot ${pomo.running ? 'dot-live' : ''}`} />
+                <span className={`dot ${pomo.running || focusActive ? 'dot-live' : ''}`} />
                 <span className="title">Enfoque</span>
-                {phaseSub && <span className="subtitle">{phaseSub}</span>}
+                {phaseSub && activeTab === 'pomodoro' && <span className="subtitle">{phaseSub}</span>}
               </div>
               <div className="clock-right">
                 <div className="clock-time">{clock.time}</div>
@@ -2111,57 +2575,158 @@ export const render = ({ output, error, dispatch }) => {
               </div>
             </div>
 
-            <div className="pomo-main">
-              <div className="pomo-timer">{pomo.remaining_fmt}</div>
-              <div className="cycle-wrap">
-                <div className="cycle-dots">
-                  {Array.from({ length: dotCount }).map((_, idx) => (
-                    <span key={idx} className={`c-dot ${idx < filledDots ? 'c-dot-filled' : ''}`} />
-                  ))}
-                </div>
-                <span className="muted tabular">
-                  {pomo.cycles} {pomo.cycles === 1 ? 'ciclo' : 'ciclos'}
-                </span>
-              </div>
+            <div className="tab-bar">
+              <button
+                className={`tab-btn ${activeTab === 'pomodoro' ? 'tab-btn-active' : ''}`}
+                onClick={() => execAction('clock-tab pomodoro', dispatch, true)}
+              >
+                Pomodoro
+              </button>
+              <button
+                className={`tab-btn ${activeTab === 'timer' ? 'tab-btn-active' : ''}`}
+                onClick={() => execAction('clock-tab timer', dispatch, true)}
+              >
+                Timer
+              </button>
+              <button
+                className={`tab-btn ${activeTab === 'stopwatch' ? 'tab-btn-active' : ''}`}
+                onClick={() => execAction('clock-tab stopwatch', dispatch, true)}
+              >
+                Crono
+              </button>
             </div>
 
-            <div className="controls">
-              <div className="btn-group">
-                <button className="pill-primary" onClick={() => execAction('pomo-toggle', dispatch, true)}>
-                  {pomo.running ? '⏸ Pausar' : '▶ Iniciar'}
-                </button>
-                <button
-                  className="ghost ghost-icon"
-                  title="Siguiente fase"
-                  onClick={() => execAction('pomo-skip', dispatch, true)}
-                >
-                  ⏭
-                </button>
-                <button
-                  className="ghost ghost-icon"
-                  title="Reiniciar"
-                  onClick={() => execAction('pomo-reset', dispatch, true)}
-                >
-                  ↺
-                </button>
+            {activeTab === 'pomodoro' && (
+              <div>
+                <div className="pomo-main">
+                  <div className="pomo-timer">{pomo.remaining_fmt}</div>
+                  <div className="cycle-wrap">
+                    <div className="cycle-dots">
+                      {Array.from({ length: dotCount }).map((_, idx) => (
+                        <span key={idx} className={`c-dot ${idx < filledDots ? 'c-dot-filled' : ''}`} />
+                      ))}
+                    </div>
+                    <span className="muted tabular">
+                      {pomo.cycles} {pomo.cycles === 1 ? 'ciclo' : 'ciclos'}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="controls">
+                  <div className="btn-group">
+                    <button className="pill-primary" onClick={() => execAction('pomo-toggle', dispatch, true)}>
+                      {pomo.running ? '⏸ Pausar' : '▶ Iniciar'}
+                    </button>
+                    <button
+                      className="ghost ghost-icon"
+                      title="Siguiente fase"
+                      onClick={() => execAction('pomo-skip', dispatch, true)}
+                    >
+                      ⏭
+                    </button>
+                    <button
+                      className="ghost ghost-icon"
+                      title="Reiniciar"
+                      onClick={() => execAction('pomo-reset', dispatch, true)}
+                    >
+                      ↺
+                    </button>
+                  </div>
+                  <div className="btn-group">
+                    <button
+                      className={`ghost ${focusActive ? 'ghost-active' : ''}`}
+                      title="Focus Mode integral (Alt+Z)"
+                      onClick={() => execAction('focus-toggle', dispatch, true)}
+                    >
+                      Focus
+                    </button>
+                    <button
+                      className={`ghost ${pomo.reading_mode ? 'ghost-active' : ''}`}
+                      title="Alternar escala de grises"
+                      onClick={() => execAction('toggle-reading', dispatch, true)}
+                    >
+                      E-Ink
+                    </button>
+                  </div>
+                </div>
               </div>
-              <div className="btn-group">
-                <button
-                  className={`ghost ${pomo.reading_mode ? 'ghost-active' : ''}`}
-                  title="Alternar escala de grises"
-                  onClick={() => execAction('toggle-reading', dispatch, true)}
-                >
-                  E-Ink
-                </button>
-                <button
-                  className="ghost"
-                  title="Abrir Antigravity CLI (Alt+G)"
-                  onClick={() => execAction('open-agy')}
-                >
-                  ✦ Agy
-                </button>
+            )}
+
+            {activeTab === 'timer' && (
+              <div>
+                <div className="pomo-main">
+                  <div className="pomo-timer">{timerTool.remaining_fmt}</div>
+                  <div className="btn-group" style={{ flexWrap: 'wrap', justifyContent: 'flex-end', maxWidth: 132 }}>
+                    {[300, 600, 900, 1500, 2700].map((sec) => (
+                      <button
+                        key={sec}
+                        className={`ghost ${timerTool.duration === sec ? 'ghost-active' : ''}`}
+                        style={{ fontSize: 10, padding: '2px 5px' }}
+                        onClick={() => execAction(`timer-set ${sec}`, dispatch, true)}
+                      >
+                        {sec / 60}m
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="controls">
+                  <div className="btn-group">
+                    <button className="pill-primary" onClick={() => execAction('timer-toggle', dispatch, true)}>
+                      {timerTool.running ? '⏸ Pausar' : '▶ Iniciar'}
+                    </button>
+                    <button
+                      className="ghost ghost-icon"
+                      title="Reiniciar timer"
+                      onClick={() => execAction('timer-reset', dispatch, true)}
+                    >
+                      ↺
+                    </button>
+                  </div>
+                  <button
+                    className={`ghost ${features.idle_inhibit ? 'ghost-active' : ''}`}
+                    title="Mantener pantalla encendida (caffeinate)"
+                    onClick={() => execAction('idle-toggle', dispatch, true)}
+                  >
+                    Cafeína
+                  </button>
+                </div>
               </div>
-            </div>
+            )}
+
+            {activeTab === 'stopwatch' && (
+              <div>
+                <div className="pomo-main">
+                  <div className="pomo-timer">{swTool.elapsed_fmt}</div>
+                </div>
+                <div className="controls">
+                  <div className="btn-group">
+                    <button className="pill-primary" onClick={() => execAction('sw-toggle', dispatch, true)}>
+                      {swTool.running ? '⏸ Pausar' : '▶ Iniciar'}
+                    </button>
+                    <button className="ghost" onClick={() => execAction('sw-lap', dispatch, true)}>
+                      Vuelta
+                    </button>
+                    <button
+                      className="ghost ghost-icon"
+                      title="Reiniciar cronómetro"
+                      onClick={() => execAction('sw-reset', dispatch, true)}
+                    >
+                      ↺
+                    </button>
+                  </div>
+                </div>
+                {(swTool.laps || []).length > 0 && (
+                  <div className="lap-list">
+                    {swTool.laps.slice(0, 4).map((l, idx) => (
+                      <div key={idx} style={{ display: 'flex', justifyContent: 'space-between' }}>
+                        <span>Vuelta {swTool.laps.length - idx}</span>
+                        <span>{l}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
 
             <div className="lock-bar">
               <div className="lock-left">
@@ -2174,6 +2739,14 @@ export const render = ({ output, error, dispatch }) => {
                 </span>
               </div>
               <div className="btn-group">
+                <button
+                  className={`ghost ${features.idle_inhibit ? 'ghost-active' : ''}`}
+                  style={{ fontSize: 10, padding: '3px 6px' }}
+                  title="Caffeinate (evita que la pantalla se duerma)"
+                  onClick={() => execAction('idle-toggle', dispatch, true)}
+                >
+                  ☕
+                </button>
                 <button
                   className={`ghost ${lock.link_pomodoro ? 'ghost-active' : ''}`}
                   style={{ fontSize: 10, padding: '3px 7px' }}
@@ -2198,7 +2771,7 @@ export const render = ({ output, error, dispatch }) => {
           </div>
         </div>
         <div className="dock-trigger">
-          <span className={`dot ${pomo.running ? 'dot-live' : ''}`} />
+          <span className={`dot ${pomo.running || focusActive ? 'dot-live' : ''}`} />
           <span>Enfoque</span>
           {lockActive && <LockIcon size={11} className="lock-icon" />}
           {pomo.running && <span className="dock-meta">{pomo.remaining_fmt}</span>}
@@ -2267,9 +2840,14 @@ export const render = ({ output, error, dispatch }) => {
                       {tasks.open_total || 0} pendientes
                     </span>
                   </span>
-                  <button className="ghost" onClick={() => execAction('open-daily-note')}>
-                    + Nota
-                  </button>
+                  <div className="btn-group">
+                    <button className="ghost" title="Captura rápida (Alt+Q)" onClick={() => execAction('quick-note')}>
+                      + Rápida
+                    </button>
+                    <button className="ghost" onClick={() => execAction('open-daily-note')}>
+                      Abrir
+                    </button>
+                  </div>
                 </div>
 
                 {(tasks.open || []).length > 0 ? (
@@ -2284,6 +2862,8 @@ export const render = ({ output, error, dispatch }) => {
                 ) : (
                   <div className="muted">Sin tareas pendientes</div>
                 )}
+
+                {features.weather_widget !== false && <WeatherMiniChart weather={weather} />}
               </div>
             </div>
           </div>
@@ -2758,7 +3338,103 @@ export const render = ({ output, error, dispatch }) => {
       </div>
 
       <span className="dock-sep" />
+      {features.weather_widget !== false && weather.ok && (
+        <span className="dock-temp">{Math.round(weather.temp_c)}°</span>
+      )}
       <span className="dock-clock">{clock.time}</span>
+
+      {/* 7. ESTILO Y FUNCIONES */}
+      <div className="dock-item">
+        <div className="popover-wrap popover-wrap-right">
+          <div className="popover-card" style={{ ...popStyle, width: 356 }}>
+            <div className="card-header" style={{ marginBottom: 8 }}>
+              <span className="title">Estilo y Funciones</span>
+              <div className="btn-group">
+                <button
+                  className="ghost"
+                  title="Diagnóstico del sistema"
+                  onClick={() => execAction('run-doctor')}
+                >
+                  Doctor
+                </button>
+                <button
+                  className="ghost"
+                  title="Historial de portapapeles (Alt+C)"
+                  onClick={() => execAction('clip-history')}
+                >
+                  Clip
+                </button>
+                <button
+                  className="ghost"
+                  title="Nota rápida (Alt+Q)"
+                  onClick={() => execAction('quick-note')}
+                >
+                  + Nota
+                </button>
+              </div>
+            </div>
+
+            <div className="sub-title" style={{ marginBottom: 6 }}>Temas curados</div>
+            <div className="theme-grid">
+              {(appearance.presets || []).map((p) => {
+                const active = appearance.active_theme === p.id;
+                return (
+                  <button
+                    key={p.id}
+                    className={`theme-chip ${active ? 'theme-chip-active' : ''}`}
+                    title={`Aplicar tema ${p.label}`}
+                    onClick={() => execAction(`theme-apply ${sq(p.id)}`, dispatch, true)}
+                  >
+                    <span className="theme-swatch" style={{ background: p.bg }}>
+                      <span className="theme-swatch-dot" style={{ background: p.accent }} />
+                    </span>
+                    <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: '100%' }}>
+                      {p.label.split(' ')[0]}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {(appearance.wallpapers || []).length > 0 && (
+              <div style={{ marginBottom: 10 }}>
+                <div className="sub-title" style={{ marginBottom: 4 }}>Wallpapers</div>
+                <div className="wall-strip">
+                  {appearance.wallpapers.slice(0, 6).map((w) => (
+                    <button
+                      key={w.path}
+                      className={`ghost ${w.active ? 'ghost-active' : ''}`}
+                      style={{ fontSize: 10, padding: '2px 7px' }}
+                      onClick={() => execAction(`wallpaper-set ${sq(w.path)}`, dispatch, true)}
+                    >
+                      {String(w.name).replace(/^\d+_/, '').replace(/\.(png|jpg|jpeg|webp)$/i, '').slice(0, 18)}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div className="sub-title" style={{ marginBottom: 6 }}>Módulos (activar / descartar)</div>
+            <div className="toggle-grid">
+              {FEATURE_TOGGLES.map((item) => {
+                const on = Boolean(features[item.key]);
+                return (
+                  <button
+                    key={item.key}
+                    className={`toggle-row ${on ? 'toggle-row-on' : ''}`}
+                    onClick={() => execAction(`feature-toggle ${sq(item.key)}`, dispatch, true)}
+                  >
+                    <span>{item.label}</span>
+                    <span className={`dot ${on ? 'dot-live' : ''}`} />
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+        <button className="dock-agy-btn" title="Estilo y funciones">⚙</button>
+      </div>
+
       <button
         className="dock-agy-btn"
         title="Abrir Antigravity CLI (Alt+G)"
@@ -2766,6 +3442,7 @@ export const render = ({ output, error, dispatch }) => {
       >
         ✦
       </button>
+      </div>
     </div>
   );
 };

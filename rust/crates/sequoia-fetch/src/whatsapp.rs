@@ -2710,6 +2710,66 @@ pub fn run_cli(args: &[String]) {
         return;
     }
 
+    // Showcase / privacy mode applies ONLY to default widget listing so ada_router and tests stay untouched.
+    if db_override.is_none() && sequoia_core::features::load_features().showcase_mode {
+        let demo = json!({
+            "status": "ok",
+            "showcase": true,
+            "unread_total": 3,
+            "favorites": ["Ada Lab"],
+            "chats": [
+                {
+                    "jid": "demo1@s.whatsapp.net",
+                    "name": "Ada Lab",
+                    "initials": "AL",
+                    "phone": "",
+                    "unread": 2,
+                    "is_favorite": true,
+                    "avatar": "",
+                    "avatar_path": "",
+                    "last_time": "10:12",
+                    "last_msg": "Te compartí el PDF de notas en Typst",
+                    "messages": [
+                        { "from_me": false, "text": "Te compartí el PDF de notas en Typst", "time": "10:12" },
+                        { "from_me": true, "text": "¡Gracias! Lo reviso en un momento.", "time": "10:14" }
+                    ]
+                },
+                {
+                    "jid": "demo2@s.whatsapp.net",
+                    "name": "Equipo Física",
+                    "initials": "EF",
+                    "phone": "",
+                    "unread": 1,
+                    "is_favorite": false,
+                    "avatar": "",
+                    "avatar_path": "",
+                    "last_time": "09:48",
+                    "last_msg": "¿Nos vemos en el seminario a las 11:30?",
+                    "messages": [
+                        { "from_me": false, "text": "¿Nos vemos en el seminario a las 11:30?", "time": "09:48" }
+                    ]
+                },
+                {
+                    "jid": "demo3@s.whatsapp.net",
+                    "name": "Café & Código",
+                    "initials": "CC",
+                    "phone": "",
+                    "unread": 0,
+                    "is_favorite": false,
+                    "avatar": "",
+                    "avatar_path": "",
+                    "last_time": "Ayer",
+                    "last_msg": "Quedó limpio el rice ✨",
+                    "messages": [
+                        { "from_me": false, "text": "Quedó limpio el rice ✨", "time": "Ayer" }
+                    ]
+                }
+            ]
+        });
+        println!("{}", demo);
+        return;
+    }
+
     let payload = fetch_recent_chats(
         limit,
         db_override.as_deref(),

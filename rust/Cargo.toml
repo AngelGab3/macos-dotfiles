@@ -12,6 +12,7 @@ members = [
     "crates/sequoia-ada",
     "crates/sequoia-live",
     "crates/sequoia-notebook",
+    "crates/sequoia-doctor",
 ]
 
 [workspace.package]
