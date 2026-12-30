@@ -10,9 +10,9 @@ use crate::git_ops::{
 };
 use crate::macos_ops::{
     compress_or_extract, copy_dir_recursive, copy_files_to_macos_clipboard, create_symlink,
-    duplicate_items, get_item_info, is_archive, list_open_with_apps, open_with_app,
-    read_finder_tags, share_airdrop, share_menu, toggle_finder_tag, write_finder_tags,
-    OpenWithApp,
+    duplicate_items, get_item_info, is_archive, list_open_with_apps, list_printers,
+    open_in_preview_for_print, open_with_app, print_files, read_finder_tags, share_airdrop,
+    share_menu, toggle_finder_tag, write_finder_tags, OpenWithApp, PrinterInfo,
 };
 use crate::preview::{
     build_dir_preview, compile_latex, get_pdf_page_count, in_kitty, is_audio_ext, is_img_ext,
@@ -133,6 +133,7 @@ enum ModalKind {
     Help,
     Actions,
     OpenWith,
+    Print,
     Tags,
     Info,
     PyCreate,
@@ -165,6 +166,8 @@ enum BgEvent {
     GitOpDone(PathBuf, bool, String),
     ZipDone(bool, String, Option<PathBuf>),
     OpenWithReady(PathBuf, Vec<OpenWithApp>),
+    PrintersReady(Vec<PathBuf>, Vec<PrinterInfo>),
+    PrintDone(bool, String),
     InfoReady(PathBuf, Vec<(String, String)>),
     DriveLoaded(String, DriveStatus),
     DriveActionDone(bool, String, bool),
@@ -2152,6 +2155,49 @@ impl SequoiaFinder {
         });
     }
 
+    fn open_print_modal(&mut self) {
+        let files: Vec<PathBuf> = self
+            .active_targets()
+            .into_iter()
+            .filter(|p| p.is_file())
+            .collect();
+        if files.is_empty() {
+            self.set_status("Selecciona un archivo para imprimir", ACCENT_DIRTY, 3.0);
+            return;
+        }
+        let label = if files.len() == 1 {
+            files[0]
+                .file_name()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "archivo".into())
+        } else {
+            format!("{} archivos", files.len())
+        };
+        self.modal = Some(ModalState {
+            kind: ModalKind::Print,
+            title: format!("Imprimir · {}", truncate_vis(&label, 34)),
+            input_text: String::new(),
+            cursor: 0,
+            repo_path: None,
+            git_info: None,
+            targets: files.clone(),
+            prompt_only: false,
+            menu_items: Vec::new(),
+            menu_idx: 0,
+            info_rows: Vec::new(),
+            loading: true,
+        });
+        self.dirty_render = true;
+
+        let tx = self.tx.clone();
+        let wake_w = self.wake_w;
+        thread::spawn(move || {
+            let printers = list_printers();
+            let _ = tx.send(BgEvent::PrintersReady(files, printers));
+            wake_pipe(wake_w);
+        });
+    }
+
     fn open_tags_modal(&mut self) {
         let targets = self.active_targets();
         if targets.is_empty() {
@@ -2248,6 +2294,9 @@ impl SequoiaFinder {
             ("d".into(), "Mover a la Papelera".into(), "trash".into()),
             ("O".into(), "Mostrar en Finder clásico".into(), "reveal".into()),
         ];
+        if targets.iter().any(|p| p.is_file()) {
+            items.insert(6, ("I".into(), "Imprimir…".into(), "print".into()));
+        }
         if self.target_git_repo().is_some() {
             items.insert(6, ("P".into(), "Git Commit & Push…".into(), "git_push".into()));
         }
@@ -2303,6 +2352,11 @@ impl SequoiaFinder {
 
     fn run_action_id(&mut self, action_id: &str) {
         let entry = self.current_entry().cloned();
+        let modal_targets = self
+            .modal
+            .as_ref()
+            .map(|m| m.targets.clone())
+            .unwrap_or_default();
         self.modal = None;
         match action_id {
             "play_orb" => {
@@ -2330,6 +2384,50 @@ impl SequoiaFinder {
             }
             "airdrop" => self.do_airdrop(),
             "share" => self.do_share_menu(),
+            "print" => self.open_print_modal(),
+            "PRINT_PREVIEW" => {
+                let first = modal_targets
+                    .iter()
+                    .find(|p| p.is_file())
+                    .cloned()
+                    .or_else(|| entry.as_ref().map(|e| e.path.clone()));
+                if let Some(p) = first {
+                    let (ok, msg) = open_in_preview_for_print(&p);
+                    self.set_status(msg, if ok { ACCENT_AHEAD } else { ACCENT_ERR }, 4.0);
+                }
+            }
+            other if other.starts_with("PRINT:") => {
+                let spec = &other["PRINT:".len()..];
+                let (host_str, printer_name) = spec.split_once('|').unwrap_or(("", spec));
+                let host_opt = if host_str.is_empty() {
+                    None
+                } else {
+                    Some(host_str.to_string())
+                };
+                let printer = printer_name.to_string();
+                let files: Vec<PathBuf> = if !modal_targets.is_empty() {
+                    modal_targets.into_iter().filter(|p| p.is_file()).collect()
+                } else {
+                    entry
+                        .map(|e| e.path)
+                        .filter(|p| p.is_file())
+                        .into_iter()
+                        .collect()
+                };
+                if files.is_empty() {
+                    self.set_status("No hay archivos válidos para imprimir", ACCENT_ERR, 3.5);
+                    return;
+                }
+                self.busy_msg = format!("Enviando a {}…", printer);
+                self.dirty_render = true;
+                let tx = self.tx.clone();
+                let wake_w = self.wake_w;
+                thread::spawn(move || {
+                    let (ok, msg) = print_files(&files, host_opt.as_deref(), &printer);
+                    let _ = tx.send(BgEvent::PrintDone(ok, msg));
+                    wake_pipe(wake_w);
+                });
+            }
             "info" => self.open_info_modal(),
             "tags" => self.open_tags_modal(),
             "copy_macos" => self.do_copy_macos_files(),
@@ -2633,6 +2731,48 @@ impl SequoiaFinder {
                             self.dirty_render = true;
                         }
                     }
+                }
+                BgEvent::PrintersReady(files, printers) => {
+                    if let Some(ref mut m) = self.modal {
+                        if m.kind == ModalKind::Print && m.targets == files {
+                            let has_aspire_direct = printers.iter().any(|p| {
+                                p.host.is_some()
+                                    || (p.name.to_lowercase().contains("dcpt310")
+                                        && p.label.to_lowercase().contains("aspire"))
+                            });
+                            let mut items: Vec<(String, String, String)> = Vec::new();
+                            for (i, p) in printers.into_iter().enumerate() {
+                                let hint = if i == 0 { "↵" } else { " " };
+                                let host = p.host.unwrap_or_default();
+                                items.push((
+                                    hint.into(),
+                                    p.label,
+                                    format!("PRINT:{}|{}", host, p.name),
+                                ));
+                            }
+                            if !has_aspire_direct {
+                                let hint = if items.is_empty() { "↵" } else { " " };
+                                items.push((
+                                    hint.into(),
+                                    "Brother DCP-T310 · Aspire Wi-Fi (192.168.100.54)".into(),
+                                    "PRINT:192.168.100.54:631|DCPT310".into(),
+                                ));
+                            }
+                            items.push((
+                                "v".into(),
+                                "Abrir en Vista Previa (Cmd+P opciones…)".into(),
+                                "PRINT_PREVIEW".into(),
+                            ));
+                            m.menu_items = items;
+                            m.loading = false;
+                            self.dirty_render = true;
+                        }
+                    }
+                }
+                BgEvent::PrintDone(ok, msg) => {
+                    self.busy_msg.clear();
+                    self.set_status(msg, if ok { ACCENT_CLEAN } else { ACCENT_ERR }, 4.5);
+                    self.dirty_render = true;
                 }
                 BgEvent::InfoReady(path, rows) => {
                     if let Some(ref mut m) = self.modal {
@@ -3123,6 +3263,7 @@ impl SequoiaFinder {
             "w" => self.open_open_with_modal(),
             "T" => self.open_tags_modal(),
             "i" => self.open_info_modal(),
+            "I" => self.open_print_modal(),
             "D" => self.do_duplicate(),
             "Z" => self.do_compress_or_extract(),
             "C" => self.do_copy_macos_files(),
@@ -3565,7 +3706,7 @@ impl SequoiaFinder {
                     }
                 }
             },
-            ModalKind::Actions | ModalKind::OpenWith => {
+            ModalKind::Actions | ModalKind::OpenWith | ModalKind::Print => {
                 if matches!(key, "ESC" | "q") {
                     self.modal = None;
                     self.dirty_render = true;
@@ -3592,7 +3733,7 @@ impl SequoiaFinder {
                         let act = m.menu_items[m.menu_idx].2.clone();
                         self.run_action_id(&act);
                     }
-                    k if m.kind == ModalKind::Actions => {
+                    k if matches!(m.kind, ModalKind::Actions | ModalKind::Print) => {
                         if let Some((_, _, act)) = m.menu_items.iter().find(|(kh, _, _)| kh == k) {
                             let act = act.clone();
                             self.run_action_id(&act);
@@ -5232,7 +5373,7 @@ impl SequoiaFinder {
                 let rows = [
                     ("Navegación", "h/j/k/l · Flechas · 1-9 favoritos · Backspace subir"),
                     ("Vistas", "v Tarjetas ↔ 3 Columnas · b barra · p preview · . ocultos"),
-                    ("Acciones", "a o Clic der. Menú · A AirDrop · S Compartir · w Abrir con"),
+                    ("Acciones", "a o Clic der. Menú · A AirDrop · S Compartir · I Imprimir · w Abrir con"),
                     ("macOS", "T Etiquetas · i Info · C Copiar Cmd+V · Z Zip · D Dup · K Alias"),
                     ("Git", "P Commit & Push · u Pull · g LazyGit"),
                     ("LaTeX / PDF", "l Compilar .tex · L Watch · Tab PDF/.tex · [/] pág."),
@@ -5257,8 +5398,10 @@ impl SequoiaFinder {
                 body.push(String::new());
                 body.push(format!("{}Esc / Enter / ? para cerrar{}", fg(FG_MUTED), RESET));
             }
-            ModalKind::Actions | ModalKind::OpenWith => {
-                if m.loading && m.menu_items.len() <= 1 {
+            ModalKind::Actions | ModalKind::OpenWith | ModalKind::Print => {
+                if m.loading && m.kind == ModalKind::Print && m.menu_items.is_empty() {
+                    body.push(format!("{}Buscando impresoras disponibles…{}", fg(FG_FAINT), RESET));
+                } else if m.loading && m.menu_items.len() <= 1 {
                     body.push(format!("{}Buscando apps compatibles…{}", fg(FG_FAINT), RESET));
                 }
                 for (i, (k_hint, lbl, _)) in m.menu_items.iter().enumerate() {

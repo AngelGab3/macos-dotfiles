@@ -752,6 +752,292 @@ pub fn get_item_info(path: &Path, compute_dir_size: bool) -> Vec<(String, String
     rows
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PrinterInfo {
+    pub name: String,
+    pub label: String,
+    pub host: Option<String>,
+    pub is_default: bool,
+    pub is_network: bool,
+    pub enabled: bool,
+}
+
+fn is_network_printer_uri(uri: &str) -> bool {
+    let low = uri.trim().to_lowercase();
+    low.starts_with("ipp://")
+        || low.starts_with("ipps://")
+        || low.starts_with("dnssd://")
+        || low.starts_with("http://")
+        || low.starts_with("https://")
+}
+
+pub fn parse_lpstat_output(lpstat_pd: &str, lpstat_v: &str) -> Vec<PrinterInfo> {
+    use std::collections::BTreeMap;
+
+    let mut default_name: Option<String> = None;
+    let mut states: BTreeMap<String, bool> = BTreeMap::new();
+    let mut uris: BTreeMap<String, String> = BTreeMap::new();
+
+    for line in lpstat_pd.lines() {
+        let trimmed = line.trim();
+        let low = trimmed.to_lowercase();
+        let default_rest = if low.starts_with("system default destination:") {
+            trimmed.get("system default destination:".len()..)
+        } else if low.starts_with("destino por omisión del sistema:") {
+            trimmed.get("destino por omisión del sistema:".len()..)
+        } else if low.starts_with("destino predeterminado del sistema:") {
+            trimmed.get("destino predeterminado del sistema:".len()..)
+        } else {
+            None
+        };
+        if let Some(rest) = default_rest {
+            let nm = rest.trim();
+            if !nm.is_empty() {
+                default_name = Some(nm.to_string());
+            }
+            continue;
+        }
+        let printer_rest = if low.starts_with("printer ") {
+            trimmed.get("printer ".len()..)
+        } else if low.starts_with("la impresora ") {
+            trimmed.get("la impresora ".len()..)
+        } else if low.starts_with("impresora ") {
+            trimmed.get("impresora ".len()..)
+        } else {
+            None
+        };
+        if let Some(rest) = printer_rest {
+            let mut parts = rest.split_whitespace();
+            if let Some(name) = parts.next() {
+                let rest_low = rest.to_lowercase();
+                let enabled =
+                    !rest_low.contains(" disabled") && !rest_low.contains(" desactivada");
+                states.insert(name.to_string(), enabled);
+            }
+        }
+    }
+
+    for line in lpstat_v.lines() {
+        let trimmed = line.trim();
+        let low = trimmed.to_lowercase();
+        let device_rest = if low.starts_with("device for ") {
+            trimmed.get("device for ".len()..)
+        } else if low.starts_with("dispositivo para ") {
+            trimmed.get("dispositivo para ".len()..)
+        } else {
+            None
+        };
+        if let Some(rest) = device_rest {
+            if let Some((name, uri)) = rest.split_once(':') {
+                uris.insert(name.trim().to_string(), uri.trim().to_string());
+            }
+        }
+    }
+
+    let mut out: Vec<PrinterInfo> = states
+        .into_iter()
+        .map(|(name, enabled)| {
+            let is_default = default_name.as_deref() == Some(name.as_str());
+            let uri = uris.get(&name).map(|s| s.as_str()).unwrap_or("");
+            let is_network = is_network_printer_uri(uri);
+
+            let mut label = if !uri.is_empty() {
+                let transport = if is_network {
+                    "Wi-Fi"
+                } else if uri.to_lowercase().starts_with("usb://") {
+                    "USB"
+                } else {
+                    "Local"
+                };
+                format!("{} · {}", name, transport)
+            } else {
+                name.clone()
+            };
+
+            if is_default {
+                label.push_str(" (predet.)");
+            }
+            if !enabled {
+                label.push_str(" (desactivada)");
+            }
+
+            PrinterInfo {
+                name,
+                label,
+                host: None,
+                is_default,
+                is_network,
+                enabled,
+            }
+        })
+        .collect();
+
+    out.sort_by(|a, b| {
+        let rank = |p: &PrinterInfo| -> u8 {
+            if p.enabled && p.is_network {
+                0
+            } else if p.enabled && p.is_default {
+                1
+            } else if p.enabled {
+                2
+            } else {
+                3
+            }
+        };
+        rank(a).cmp(&rank(b)).then_with(|| a.name.cmp(&b.name))
+    });
+
+    out
+}
+
+pub fn list_printers() -> Vec<PrinterInfo> {
+    let mut cmd_pd = Command::new("/usr/bin/lpstat");
+    cmd_pd.env("LC_ALL", "C").args(["-p", "-d"]);
+    let lpstat_pd = run_command_timeout(&mut cmd_pd, Duration::from_secs(3))
+        .ok()
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        .unwrap_or_default();
+
+    let mut cmd_v = Command::new("/usr/bin/lpstat");
+    cmd_v.env("LC_ALL", "C").arg("-v");
+    let lpstat_v = run_command_timeout(&mut cmd_v, Duration::from_secs(3))
+        .ok()
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        .unwrap_or_default();
+
+    let mut printers = parse_lpstat_output(&lpstat_pd, &lpstat_v);
+
+    let has_local_aspire = printers.iter().any(|p| {
+        let nm = p.name.to_lowercase();
+        let lbl = p.label.to_lowercase();
+        (nm.contains("dcpt310") && p.is_network)
+            || ((nm.contains("aspire") || lbl.contains("aspire")) && nm.contains("dcpt310"))
+    });
+
+    if !has_local_aspire {
+        for host in ["Aspire.local:631", "192.168.100.54:631", "aspire:631"] {
+            let mut probe = Command::new("/usr/bin/lpstat");
+            probe
+                .env("LC_ALL", "C")
+                .args(["-h", host, "-p", "DCPT310"]);
+            if let Ok(out) = run_command_timeout(&mut probe, Duration::from_millis(1200)) {
+                if out.status.success() {
+                    let text = String::from_utf8_lossy(&out.stdout).to_lowercase();
+                    let enabled = !text.contains(" disabled") && !text.contains(" desactivada");
+                    let mut label = format!("Brother DCP-T310 · Aspire Wi-Fi ({})", host);
+                    if !enabled {
+                        label.push_str(" (desactivada)");
+                    }
+                    printers.insert(
+                        0,
+                        PrinterInfo {
+                            name: "DCPT310".to_string(),
+                            label,
+                            host: Some(host.to_string()),
+                            is_default: false,
+                            is_network: true,
+                            enabled,
+                        },
+                    );
+                    break;
+                }
+            }
+        }
+    }
+
+    printers
+}
+
+pub fn print_files(paths: &[PathBuf], host: Option<&str>, printer: &str) -> (bool, String) {
+    let valid: Vec<&PathBuf> = paths.iter().filter(|p| p.is_file()).collect();
+    if valid.is_empty() {
+        return (false, "No hay archivos válidos para imprimir".to_string());
+    }
+
+    let mut cmd = Command::new("/usr/bin/lp");
+    cmd.env("LC_ALL", "C");
+    if let Some(h) = host.map(str::trim).filter(|s| !s.is_empty()) {
+        cmd.args(["-h", h]);
+    }
+    cmd.args(["-d", printer]);
+    for p in &valid {
+        cmd.arg(p);
+    }
+
+    match run_command_timeout(&mut cmd, Duration::from_secs(15)) {
+        Ok(out) if out.status.success() => {
+            let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            let detail = if let Some(idx) = stdout.find("request id is ") {
+                stdout[idx + "request id is ".len()..]
+                    .split_whitespace()
+                    .next()
+                    .unwrap_or("")
+                    .to_string()
+            } else {
+                String::new()
+            };
+            let item_label = if valid.len() == 1 {
+                valid[0]
+                    .file_name()
+                    .map(|s| s.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| "archivo".to_string())
+            } else {
+                format!("{} archivos", valid.len())
+            };
+            let msg = if !detail.is_empty() {
+                format!("✓ Enviado a {}: {} ({})", printer, item_label, detail)
+            } else {
+                format!("✓ Enviado a {}: {}", printer, item_label)
+            };
+            (true, msg)
+        }
+        Ok(out) => {
+            let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            let short = err.lines().next().unwrap_or("Error al imprimir");
+            (false, format!("Error al imprimir en {}: {}", printer, short))
+        }
+        Err(e) => (false, format!("Error ejecutando lp: {}", e)),
+    }
+}
+
+pub fn open_in_preview_for_print(path: &Path) -> (bool, String) {
+    if !path.is_file() {
+        return (false, "No es un archivo imprimible".to_string());
+    }
+    let ext = path
+        .extension()
+        .and_then(|s| s.to_str())
+        .map(|s| s.to_lowercase())
+        .unwrap_or_default();
+    let use_preview = matches!(
+        ext.as_str(),
+        "pdf" | "png" | "jpg" | "jpeg" | "webp" | "heic" | "heif" | "tif" | "tiff" | "bmp" | "gif"
+    );
+
+    let mut cmd = Command::new("/usr/bin/open");
+    if use_preview {
+        cmd.args(["-a", "Preview"]);
+    }
+    cmd.arg(path);
+
+    let name = path
+        .file_name()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "archivo".to_string());
+
+    match spawn_detached(cmd) {
+        Ok(()) => (
+            true,
+            if use_preview {
+                format!("Abriendo {} en Vista Previa (pulsa ⌘P)…", name)
+            } else {
+                format!("Abriendo {} (pulsa ⌘P)…", name)
+            },
+        ),
+        Err(e) => (false, format!("No se pudo abrir Vista Previa: {}", e)),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -831,5 +1117,75 @@ mod tests {
         assert!(rows.iter().any(|(k, v)| k == "Etiquetas" && v == "Ninguna"));
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_parse_lpstat_output_sorting_and_flags() {
+        let lpstat_pd = "\
+printer Brother_DCP_T310 disabled since Thu Mar 19 22:02:55 2026 -
+\tunknown reason
+printer Brother_DCP_T310_2 is idle.  enabled since Fri Dec  4 06:24:51 2026
+printer DCPT310_WiFi now printing DCPT310_WiFi-42.  enabled since Wed Dec 30 14:20:00 2026
+system default destination: Brother_DCP_T310_2
+";
+        let lpstat_v = "\
+device for Brother_DCP_T310: usb://Brother/DCP-T310?serial=U65046A8H901524
+device for Brother_DCP_T310_2: usb://Brother/DCP-T310?serial=U65046A8H901524
+device for DCPT310_WiFi: dnssd://Brother%20DCP-T310%20%40%20Aspire._ipp._tcp.local./?uuid=1234
+";
+
+        let printers = parse_lpstat_output(lpstat_pd, lpstat_v);
+        assert_eq!(printers.len(), 3);
+
+        // Network enabled sorts first
+        assert_eq!(printers[0].name, "DCPT310_WiFi");
+        assert!(printers[0].enabled && printers[0].is_network && !printers[0].is_default);
+        assert!(printers[0].label.contains("Wi-Fi"));
+
+        // Default enabled USB sorts second
+        assert_eq!(printers[1].name, "Brother_DCP_T310_2");
+        assert!(printers[1].enabled && !printers[1].is_network && printers[1].is_default);
+        assert!(printers[1].label.contains("USB"));
+        assert!(printers[1].label.contains("predet."));
+
+        // Disabled sorts last
+        assert_eq!(printers[2].name, "Brother_DCP_T310");
+        assert!(!printers[2].enabled);
+        assert!(printers[2].label.contains("desactivada"));
+    }
+
+    #[test]
+    fn test_parse_lpstat_output_spanish_macos() {
+        let lpstat_pd = "\
+impresora Brother_DCP_T310 desactivada desde Thu Mar 19 22:02:55 2026:
+\trazón desconocida
+la impresora Brother_DCP_T310_2 está inactiva. activada desde Fri Dec  4 06:24:51 2026
+la impresora DCPT310 está inactiva. activada desde Wed Dec 30 14:49:06 2026
+destino por omisión del sistema: DCPT310
+";
+        let lpstat_v = "\
+dispositivo para Brother_DCP_T310: usb://Brother/DCP-T310?serial=U65046A8H901524
+dispositivo para Brother_DCP_T310_2: usb://Brother/DCP-T310?serial=U65046A8H901524
+dispositivo para DCPT310: ipp://Aspire.local:631/printers/DCPT310
+";
+
+        let printers = parse_lpstat_output(lpstat_pd, lpstat_v);
+        assert_eq!(printers.len(), 3);
+
+        // Network default enabled sorts first
+        assert_eq!(printers[0].name, "DCPT310");
+        assert!(printers[0].enabled && printers[0].is_network && printers[0].is_default);
+        assert!(printers[0].label.contains("Wi-Fi"));
+        assert!(printers[0].label.contains("predet."));
+
+        // Local USB enabled sorts second
+        assert_eq!(printers[1].name, "Brother_DCP_T310_2");
+        assert!(printers[1].enabled && !printers[1].is_network && !printers[1].is_default);
+        assert!(printers[1].label.contains("USB"));
+
+        // Disabled sorts last
+        assert_eq!(printers[2].name, "Brother_DCP_T310");
+        assert!(!printers[2].enabled);
+        assert!(printers[2].label.contains("desactivada"));
     }
 }
