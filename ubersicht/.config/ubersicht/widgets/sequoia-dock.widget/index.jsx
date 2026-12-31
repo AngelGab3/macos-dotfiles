@@ -2841,7 +2841,7 @@ const SequoiaDock = ({ data, dispatch }) => {
                     </span>
                   </span>
                   <div className="btn-group">
-                    <button className="ghost" title="Captura rápida (Alt+Q)" onClick={() => execAction('quick-note')}>
+                    <button className="ghost" title="Captura rápida (Alt+Shift+N)" onClick={() => execAction('quick-note')}>
                       + Rápida
                     </button>
                     <button className="ghost" onClick={() => execAction('open-daily-note')}>
@@ -3315,6 +3315,30 @@ const SequoiaDock = ({ data, dispatch }) => {
                   </div>
                 </div>
 
+                <div className="row">
+                  <div className="hw-left">
+                    <span className="dot dot-live" />
+                    <span className="hw-label">Aspire</span>
+                    <span className="hw-val">tesla@Aspire</span>
+                  </div>
+                  <div className="btn-group">
+                    <button
+                      className="ghost"
+                      title="Abrir terminal SSH en tesla@Aspire (LAN o Tailscale)"
+                      onClick={() => execAction('aspire-ssh')}
+                    >
+                      SSH
+                    </button>
+                    <button
+                      className="pill-primary pill-compact"
+                      title="Compartir / detener pantalla secundaria en Acer Aspire"
+                      onClick={() => execAction('aspire-screen-toggle')}
+                    >
+                      Pantalla
+                    </button>
+                  </div>
+                </div>
+
                 {(compute.active_tools || []).length > 0 && (
                   <div className="tools-line">
                     Activo: {compute.active_tools.join(' · ')}
@@ -3366,7 +3390,7 @@ const SequoiaDock = ({ data, dispatch }) => {
                 </button>
                 <button
                   className="ghost"
-                  title="Nota rápida (Alt+Q)"
+                  title="Nota rápida (Alt+Shift+N)"
                   onClick={() => execAction('quick-note')}
                 >
                   + Nota

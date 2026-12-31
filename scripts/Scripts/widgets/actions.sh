@@ -881,6 +881,90 @@ OSA
             osascript -e 'display notification "Instala Raycast para el historial de portapapeles" with title "Sequoia"' >/dev/null 2>&1 || true
         fi
         ;;
+    aspire-ssh)
+        "$HOME/Scripts/kitty_win.sh" --title "Aspire SSH" /bin/zsh -ilc '
+            HOST=""
+            for cand in 192.168.100.54 Aspire.local aspire 100.126.202.25; do
+                if ssh -o ConnectTimeout=2 -o BatchMode=yes -o StrictHostKeyChecking=accept-new "tesla@${cand}" true 2>/dev/null; then
+                    HOST="${cand}"
+                    break
+                fi
+            done
+            if [ -z "${HOST}" ]; then
+                echo "No se pudo conectar a tesla@Aspire (LAN ni Tailscale)."
+                echo ""
+                read -k1 "?Presiona una tecla para cerrar..."
+                exit 1
+            fi
+            echo "Conectando a tesla@${HOST}..."
+            exec ssh -t "tesla@${HOST}"
+        '
+        ;;
+    aspire-screen-toggle)
+        ASPIRE_HOST=""
+        ASPIRE_MODE=""
+        for cand in 192.168.100.54 Aspire.local aspire 100.126.202.25; do
+            if ssh -o ConnectTimeout=2 -o BatchMode=yes -o StrictHostKeyChecking=accept-new "tesla@${cand}" true 2>/dev/null; then
+                ASPIRE_HOST="${cand}"
+                case "${cand}" in
+                    192.168.*|*.local) ASPIRE_MODE="lan" ;;
+                    *) ASPIRE_MODE="tailscale" ;;
+                esac
+                break
+            fi
+        done
+        if [ -z "${ASPIRE_HOST}" ]; then
+            osascript -e 'display notification "No se pudo conectar a la Acer Aspire (LAN ni Tailscale)" with title "Sequoia · Aspire"' >/dev/null 2>&1 || true
+            exit 1
+        fi
+
+        if ssh -o ConnectTimeout=3 -o BatchMode=yes "tesla@${ASPIRE_HOST}" 'pgrep -x moonlight >/dev/null 2>&1'; then
+            ssh -o ConnectTimeout=3 -o BatchMode=yes "tesla@${ASPIRE_HOST}" 'pkill -x moonlight >/dev/null 2>&1 || true'
+            osascript -e 'display notification "Monitor secundario en Aspire detenido" with title "Sequoia · Aspire"' >/dev/null 2>&1 || true
+            exit 0
+        fi
+
+        # Asegurar pantalla virtual en BetterDisplay (1376x774 HiDPI @ 60Hz)
+        BD_BIN="/Applications/BetterDisplay.app/Contents/MacOS/BetterDisplay"
+        if [ -x "$BD_BIN" ]; then
+            open -gja BetterDisplay >/dev/null 2>&1 || true
+            "$BD_BIN" set -nameLike="Virtual" -resolution=1376x774 -hiDPI=on -refreshRate=60 >/dev/null 2>&1 || true
+        fi
+
+        # Asegurar que Sunshine capture la pantalla virtual (3) y esté escuchando
+        SUN_CONF="$HOME/.config/sunshine/sunshine.conf"
+        mkdir -p "$(dirname "$SUN_CONF")"
+        if [ ! -f "$SUN_CONF" ] || ! grep -qE '^[[:space:]]*output_name[[:space:]]*=' "$SUN_CONF"; then
+            printf 'output_name = 3\n' >> "$SUN_CONF"
+        fi
+        if ! lsof -nP -iTCP:47989 -sTCP:LISTEN >/dev/null 2>&1; then
+            /opt/homebrew/bin/brew services start lizardbyte/homebrew/sunshine >/dev/null 2>&1 || true
+            for _ in 1 2 3 4 5; do
+                if lsof -nP -iTCP:47989 -sTCP:LISTEN >/dev/null 2>&1; then
+                    break
+                fi
+                sleep 1
+            done
+        fi
+
+        # Elegir IP de la Mac según si llegamos por LAN o por Tailscale
+        if [ "$ASPIRE_MODE" = "lan" ]; then
+            MAC_IP="$(ipconfig getifaddr en0 2>/dev/null || true)"
+        else
+            MAC_IP="$(/opt/homebrew/bin/tailscale ip -4 2>/dev/null | head -n1 || true)"
+        fi
+        if [ -z "${MAC_IP:-}" ]; then
+            MAC_IP="$(/opt/homebrew/bin/tailscale ip -4 2>/dev/null | head -n1 || ipconfig getifaddr en0 2>/dev/null || true)"
+        fi
+        if [ -z "${MAC_IP:-}" ]; then
+            osascript -e 'display notification "No se pudo detectar la IP local/Tailscale de tu Mac" with title "Sequoia · Aspire"' >/dev/null 2>&1 || true
+            exit 1
+        fi
+
+        ssh -o ConnectTimeout=4 -o BatchMode=yes "tesla@${ASPIRE_HOST}" \
+            "nohup ~/Scripts/mac-monitor.sh --display-mode fullscreen --fps 60 --resolution 1366x768 --video-decoder hardware --keep-awake stream '${MAC_IP}' 'Desktop' >/tmp/moonlight.log 2>&1 < /dev/null &"
+        osascript -e "display notification \"Compartiendo pantalla con Acer Aspire (${ASPIRE_HOST})…\" with title \"Sequoia · Aspire\"" >/dev/null 2>&1 || true
+        ;;
     run-doctor)
         "$HOME/Scripts/kitty_win.sh" --title "Sequoia Doctor" -o remember_window_size=no -o initial_window_width=102c -o initial_window_height=34c /bin/zsh -ilc "$HOME/Scripts/bin/sequoia-doctor; echo ''; read -k1 '?Presiona una tecla para cerrar...'"
         ;;

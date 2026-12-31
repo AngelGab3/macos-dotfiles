@@ -291,12 +291,30 @@ pub fn build_catalog() -> Vec<Item> {
         ),
         Item::new(
             "Mi Mac",
-            "Alt + Q",
+            "Alt + Shift + N",
             "Nota rápida (Overlay)",
             "Captura una nota, tarea o fórmula LaTeX directo a tu nota diaria de hoy.",
         )
         .kind("cmd")
         .run("$HOME/Scripts/widgets/actions.sh quick-note")
+        .bg(),
+        Item::new(
+            "Mi Mac",
+            "aspire-ssh",
+            "Aspire SSH (tesla@Aspire)",
+            "Abre una terminal Kitty conectada por SSH a tu Acer Aspire (LAN o Tailscale).",
+        )
+        .kind("cmd")
+        .run("$HOME/Scripts/widgets/actions.sh aspire-ssh")
+        .bg(),
+        Item::new(
+            "Mi Mac",
+            "aspire-screen",
+            "Pantalla Aspire (Monitor)",
+            "Activa o detiene la Acer Aspire como monitor secundario (BetterDisplay + Sunshine + Moonlight).",
+        )
+        .kind("cmd")
+        .run("$HOME/Scripts/widgets/actions.sh aspire-screen-toggle")
         .bg(),
         Item::new(
             "Mi Mac",
