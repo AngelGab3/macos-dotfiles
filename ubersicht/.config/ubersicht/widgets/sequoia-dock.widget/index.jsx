@@ -1587,6 +1587,20 @@ const CaffeineMonitor = ({ compute = {}, disk = {}, theme = {} }) => {
   const diskFree = disk.free_gb || 0;
   const diskPct = Math.max(0, Math.min(100, Math.round(Number(disk.pct) || 0)));
   const uptime = compute.uptime || '--';
+  const cpuTemp = Number.isFinite(Number(compute.cpu_temp_c)) ? Number(compute.cpu_temp_c) : null;
+  const gpuTemp = Number.isFinite(Number(compute.gpu_temp_c)) ? Number(compute.gpu_temp_c) : null;
+  const tempColor =
+    cpuTemp != null && cpuTemp >= 80
+      ? '#e87a90'
+      : cpuTemp != null && cpuTemp >= 65
+      ? '#e5a657'
+      : muted;
+  const sensorLine =
+    cpuTemp != null && gpuTemp != null
+      ? `SoC ${Math.round(cpuTemp)}° · GPU ${Math.round(gpuTemp)}°`
+      : cpuTemp != null
+      ? `SoC ${Math.round(cpuTemp)}°C`
+      : '';
 
   const cpuFillOp = (0.03 + 0.14 * (cpuPct / 100)).toFixed(3);
   const memFillOp = (0.03 + 0.14 * (memPct / 100)).toFixed(3);
@@ -1643,6 +1657,18 @@ const CaffeineMonitor = ({ compute = {}, disk = {}, theme = {} }) => {
         >
           C₈H₁₀N₄O₂
         </text>
+        {sensorLine && (
+          <text
+            x="280"
+            y="25"
+            textAnchor="end"
+            fill={tempColor}
+            fontSize="8.8"
+            {...labelFont}
+          >
+            {sensorLine}
+          </text>
+        )}
 
         {/* Ring fills reflecting CPU (6-ring) and RAM (5-ring) */}
         <polygon points={hexPts} fill={fg} fillOpacity={cpuFillOp} stroke="none" />
@@ -1712,7 +1738,7 @@ const CaffeineMonitor = ({ compute = {}, disk = {}, theme = {} }) => {
         {/* CPU metric inside 6-membered ring */}
         <text
           x="118"
-          y="93"
+          y={cpuTemp != null ? '88' : '93'}
           textAnchor="middle"
           fill={muted}
           fontSize="8.5"
@@ -1724,7 +1750,7 @@ const CaffeineMonitor = ({ compute = {}, disk = {}, theme = {} }) => {
         </text>
         <text
           x="118"
-          y="110"
+          y={cpuTemp != null ? '104' : '110'}
           textAnchor="middle"
           fill={fg}
           fontSize="14"
@@ -1733,6 +1759,18 @@ const CaffeineMonitor = ({ compute = {}, disk = {}, theme = {} }) => {
         >
           {cpuPct}%
         </text>
+        {cpuTemp != null && (
+          <text
+            x="118"
+            y="117"
+            textAnchor="middle"
+            fill={tempColor}
+            fontSize="7.8"
+            {...labelFont}
+          >
+            {Math.round(cpuTemp)}°C
+          </text>
+        )}
 
         {/* RAM metric inside 5-membered ring */}
         <text
@@ -3357,7 +3395,10 @@ const SequoiaDock = ({ data, dispatch }) => {
         <div className="dock-trigger">
           <span className={`dot ${hwConnected ? 'dot-live' : ''}`} />
           <span>Sistema</span>
-          <span className="dock-meta">{compute.cpu_pct || 0}%</span>
+          <span className="dock-meta">
+            {compute.cpu_pct || 0}%
+            {compute.cpu_temp_c != null ? ` · ${Math.round(compute.cpu_temp_c)}°` : ''}
+          </span>
         </div>
       </div>
 

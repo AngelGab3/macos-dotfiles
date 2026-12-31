@@ -1097,6 +1097,12 @@ pub struct ComputeInfo {
     pub swap_total_mb: f64,
     pub swap_pct: i64,
     pub uptime: String,
+    #[serde(default)]
+    pub cpu_temp_c: Option<f64>,
+    #[serde(default)]
+    pub gpu_temp_c: Option<f64>,
+    #[serde(default)]
+    pub battery_temp_c: Option<f64>,
     pub cpu_history: Vec<f64>,
     pub mem_history: Vec<i64>,
     pub active_tools: Vec<String>,
@@ -1459,6 +1465,248 @@ fn scan_processes() -> (Vec<String>, bool) {
     (Vec::new(), false)
 }
 
+fn avg_opt(vals: &[f64]) -> Option<f64> {
+    if vals.is_empty() {
+        None
+    } else {
+        Some(round1(vals.iter().sum::<f64>() / (vals.len() as f64)))
+    }
+}
+
+fn summarize_thermal_readings(
+    readings: &[(String, f64)],
+) -> (Option<f64>, Option<f64>, Option<f64>) {
+    let mut soc_primary = Vec::new();
+    let mut soc_fallback = Vec::new();
+    let mut gpu = Vec::new();
+    let mut bat = Vec::new();
+
+    for (name, temp) in readings {
+        if !temp.is_finite() || !(15.0..=125.0).contains(temp) {
+            continue;
+        }
+        let low = name.to_lowercase();
+        if low.contains("pacc mtr")
+            || low.contains("eacc mtr")
+            || low.contains("soc mtr")
+            || low.contains("pmgr soc die")
+        {
+            soc_primary.push(*temp);
+        } else if low.contains("pmu tdie") || low.contains("pmu2 tdie") {
+            soc_fallback.push(*temp);
+        } else if low.contains("gpu mtr") {
+            gpu.push(*temp);
+        } else if low.contains("gas gauge battery") {
+            bat.push(*temp);
+        }
+    }
+
+    let cpu_temp = if !soc_primary.is_empty() {
+        avg_opt(&soc_primary)
+    } else {
+        avg_opt(&soc_fallback)
+    };
+    (cpu_temp, avg_opt(&gpu), avg_opt(&bat))
+}
+
+#[cfg(target_os = "macos")]
+fn read_apple_silicon_temps() -> (Option<f64>, Option<f64>, Option<f64>) {
+    use std::ffi::c_void;
+    use std::os::raw::c_char;
+
+    #[link(name = "IOKit", kind = "framework")]
+    extern "C" {
+        fn IOHIDEventSystemClientCreate(allocator: *const c_void) -> *mut c_void;
+        fn IOHIDEventSystemClientSetMatching(client: *mut c_void, match_dict: *const c_void);
+        fn IOHIDEventSystemClientCopyServices(client: *mut c_void) -> *const c_void;
+        fn IOHIDServiceClientCopyProperty(
+            service: *const c_void,
+            key: *const c_void,
+        ) -> *const c_void;
+        fn IOHIDServiceClientCopyEvent(
+            service: *const c_void,
+            event_type: i64,
+            options: i32,
+            timeout: i64,
+        ) -> *const c_void;
+        fn IOHIDEventGetFloatValue(event: *const c_void, field: i32) -> f64;
+    }
+
+    #[link(name = "CoreFoundation", kind = "framework")]
+    extern "C" {
+        static kCFTypeDictionaryKeyCallBacks: c_void;
+        static kCFTypeDictionaryValueCallBacks: c_void;
+        fn CFDictionaryCreate(
+            alloc: *const c_void,
+            keys: *const *const c_void,
+            values: *const *const c_void,
+            num_values: isize,
+            key_callbacks: *const c_void,
+            value_callbacks: *const c_void,
+        ) -> *const c_void;
+        fn CFNumberCreate(
+            alloc: *const c_void,
+            the_type: isize,
+            value_ptr: *const c_void,
+        ) -> *const c_void;
+        fn CFArrayGetCount(the_array: *const c_void) -> isize;
+        fn CFArrayGetValueAtIndex(the_array: *const c_void, idx: isize) -> *const c_void;
+        fn CFStringGetCString(
+            the_string: *const c_void,
+            buffer: *mut c_char,
+            buffer_size: isize,
+            encoding: u32,
+        ) -> u8;
+    }
+
+    const K_CF_STRING_ENCODING_UTF8: u32 = 0x0800_0100;
+    const K_CF_NUMBER_SINT32_TYPE: isize = 3;
+    const K_IOHID_EVENT_TYPE_TEMPERATURE: i64 = 15;
+    const K_IOHID_TEMP_FIELD_LEVEL: i32 = 15 << 16;
+
+    let Ok(k_page_c) = CString::new("PrimaryUsagePage") else {
+        return (None, None, None);
+    };
+    let Ok(k_usage_c) = CString::new("PrimaryUsage") else {
+        return (None, None, None);
+    };
+    let Ok(k_prod_c) = CString::new("Product") else {
+        return (None, None, None);
+    };
+
+    let mut readings: Vec<(String, f64)> = Vec::new();
+    // SAFETY: CoreFoundation and IOHID calls are checked for null pointers and every
+    // Create/Copy return value is balanced with CFRelease.
+    unsafe {
+        let k_page = CFStringCreateWithCString(
+            std::ptr::null(),
+            k_page_c.as_ptr(),
+            K_CF_STRING_ENCODING_UTF8,
+        );
+        let k_usage = CFStringCreateWithCString(
+            std::ptr::null(),
+            k_usage_c.as_ptr(),
+            K_CF_STRING_ENCODING_UTF8,
+        );
+        let k_prod = CFStringCreateWithCString(
+            std::ptr::null(),
+            k_prod_c.as_ptr(),
+            K_CF_STRING_ENCODING_UTF8,
+        );
+        let page_val: i32 = 0xff00;
+        let usage_val: i32 = 5;
+        let v_page = CFNumberCreate(
+            std::ptr::null(),
+            K_CF_NUMBER_SINT32_TYPE,
+            (&page_val as *const i32).cast::<c_void>(),
+        );
+        let v_usage = CFNumberCreate(
+            std::ptr::null(),
+            K_CF_NUMBER_SINT32_TYPE,
+            (&usage_val as *const i32).cast::<c_void>(),
+        );
+
+        let keys = [k_page, k_usage];
+        let vals = [v_page, v_usage];
+        let matching = if !k_page.is_null()
+            && !k_usage.is_null()
+            && !v_page.is_null()
+            && !v_usage.is_null()
+        {
+            CFDictionaryCreate(
+                std::ptr::null(),
+                keys.as_ptr(),
+                vals.as_ptr(),
+                2,
+                &kCFTypeDictionaryKeyCallBacks,
+                &kCFTypeDictionaryValueCallBacks,
+            )
+        } else {
+            std::ptr::null()
+        };
+
+        let client = if !matching.is_null() {
+            IOHIDEventSystemClientCreate(std::ptr::null())
+        } else {
+            std::ptr::null_mut()
+        };
+
+        if !client.is_null() {
+            IOHIDEventSystemClientSetMatching(client, matching);
+            let services = IOHIDEventSystemClientCopyServices(client);
+            if !services.is_null() {
+                let count = CFArrayGetCount(services);
+                let mut name_buf = [0_u8; 256];
+                for i in 0..count {
+                    let svc = CFArrayGetValueAtIndex(services, i);
+                    if svc.is_null() {
+                        continue;
+                    }
+                    let mut name = String::new();
+                    if !k_prod.is_null() {
+                        let name_cf = IOHIDServiceClientCopyProperty(svc, k_prod);
+                        if !name_cf.is_null() {
+                            if CFStringGetCString(
+                                name_cf,
+                                name_buf.as_mut_ptr().cast::<c_char>(),
+                                name_buf.len() as isize,
+                                K_CF_STRING_ENCODING_UTF8,
+                            ) != 0
+                            {
+                                let nul = name_buf
+                                    .iter()
+                                    .position(|&b| b == 0)
+                                    .unwrap_or(name_buf.len());
+                                name = String::from_utf8_lossy(&name_buf[..nul]).into_owned();
+                            }
+                            CFRelease(name_cf);
+                        }
+                    }
+                    let ev = IOHIDServiceClientCopyEvent(
+                        svc,
+                        K_IOHID_EVENT_TYPE_TEMPERATURE,
+                        0,
+                        0,
+                    );
+                    if !ev.is_null() {
+                        let temp = IOHIDEventGetFloatValue(ev, K_IOHID_TEMP_FIELD_LEVEL);
+                        readings.push((name, temp));
+                        CFRelease(ev);
+                    }
+                }
+                CFRelease(services);
+            }
+            CFRelease(client);
+        }
+
+        if !matching.is_null() {
+            CFRelease(matching);
+        }
+        if !v_usage.is_null() {
+            CFRelease(v_usage);
+        }
+        if !v_page.is_null() {
+            CFRelease(v_page);
+        }
+        if !k_prod.is_null() {
+            CFRelease(k_prod);
+        }
+        if !k_usage.is_null() {
+            CFRelease(k_usage);
+        }
+        if !k_page.is_null() {
+            CFRelease(k_page);
+        }
+    }
+
+    summarize_thermal_readings(&readings)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn read_apple_silicon_temps() -> (Option<f64>, Option<f64>, Option<f64>) {
+    (None, None, None)
+}
+
 fn get_compute_with_midi_hint() -> (ComputeInfo, bool) {
     let ncpu = std::thread::available_parallelism()
         .map(|n| n.get() as f64)
@@ -1508,6 +1756,7 @@ fn get_compute_with_midi_hint() -> (ComputeInfo, bool) {
     };
 
     let (active_tools, midiserver_running) = scan_processes();
+    let (cpu_temp_c, gpu_temp_c, battery_temp_c) = read_apple_silicon_temps();
     let (cpu_history, mem_history) = update_metrics_history(cpu_pct, mem_pct);
     (
         ComputeInfo {
@@ -1519,6 +1768,9 @@ fn get_compute_with_midi_hint() -> (ComputeInfo, bool) {
             swap_total_mb: round0(swap_total_mb),
             swap_pct,
             uptime: uptime_str,
+            cpu_temp_c,
+            gpu_temp_c,
+            battery_temp_c,
             cpu_history,
             mem_history,
             active_tools,
@@ -1844,5 +2096,36 @@ mod tests {
             "expected proc_args_lower to parse argv even with >40KiB env, got: {:?}",
             args_low
         );
+    }
+
+    #[test]
+    fn test_summarize_thermal_readings_filters_outliers() {
+        let readings = vec![
+            ("pACC MTR Temp Sensor2".to_string(), 44.0),
+            ("eACC MTR Temp Sensor3".to_string(), 40.0),
+            ("SOC MTR Temp Sensor1".to_string(), 42.0),
+            ("PMU tdev1".to_string(), -21.8),
+            ("PMU tdie4".to_string(), 55.0),
+            ("GPU MTR Temp Sensor1".to_string(), 38.0),
+            ("GPU MTR Temp Sensor4".to_string(), 42.0),
+            ("gas gauge battery".to_string(), 32.0),
+            ("gas gauge battery".to_string(), 34.0),
+            ("bogus hot".to_string(), 200.0),
+        ];
+        let (cpu, gpu, bat) = summarize_thermal_readings(&readings);
+        assert_eq!(cpu, Some(42.0));
+        assert_eq!(gpu, Some(40.0));
+        assert_eq!(bat, Some(33.0));
+
+        // Fallback to PMU tdie when no primary SoC/ACC sensors exist
+        let fallback_only = vec![
+            ("PMU tdie4".to_string(), 49.0),
+            ("PMU2 tdie1".to_string(), 51.0),
+            ("PMU tdev1".to_string(), -21.5),
+        ];
+        let (cpu_fb, gpu_fb, bat_fb) = summarize_thermal_readings(&fallback_only);
+        assert_eq!(cpu_fb, Some(50.0));
+        assert_eq!(gpu_fb, None);
+        assert_eq!(bat_fb, None);
     }
 }
