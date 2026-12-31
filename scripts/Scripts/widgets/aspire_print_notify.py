@@ -18,7 +18,7 @@ ASPIRE_HOSTS = (
 )
 QUEUE_NAME = "DCPT310"
 STATE_FILE = Path.home() / ".cache" / "sequoia-widgets" / "aspire_print_notify.json"
-JOB_LINE_RE = re.compile(r"^DCPT310-(\d+)\s+(\S+)\s+(\d+)\b")
+JOB_LINE_RE = re.compile(r"^(DCPT310(?:_Rapida)?)-(\d+)\s+(\S+)\s+(\d+)\b")
 JOB_NAME_RE = re.compile(r"job-name\s+\([^)]+\)\s*=\s*(.+)")
 MAX_NOTIFICATIONS_PER_RUN = 3
 
@@ -31,28 +31,35 @@ def format_size(num_bytes: int) -> str:
     return f"{num_bytes} B"
 
 
-def parse_jobs(output: str) -> list[tuple[int, str, int]]:
-    jobs: list[tuple[int, str, int]] = []
+def queue_title(queue: str) -> str:
+    if queue == "DCPT310_Rapida":
+        return "Brother DCP-T310 Rápida · Aspire"
+    return "Brother DCP-T310 · Aspire"
+
+
+def parse_jobs(output: str) -> list[tuple[str, int, str, int]]:
+    jobs: list[tuple[str, int, str, int]] = []
     for raw_line in output.splitlines():
         line = raw_line.strip()
         m = JOB_LINE_RE.match(line)
         if not m:
             continue
-        job_id = int(m.group(1))
-        user = m.group(2)
-        size_bytes = int(m.group(3))
-        jobs.append((job_id, user, size_bytes))
-    jobs.sort(key=lambda item: item[0])
+        queue = m.group(1)
+        job_id = int(m.group(2))
+        user = m.group(3)
+        size_bytes = int(m.group(4))
+        jobs.append((queue, job_id, user, size_bytes))
+    jobs.sort(key=lambda item: item[1])
     return jobs
 
 
-def fetch_aspire_jobs() -> tuple[str | None, list[tuple[int, str, int]] | None]:
+def fetch_aspire_jobs() -> tuple[str | None, list[tuple[str, int, str, int]] | None]:
     env = os.environ.copy()
     env["LC_ALL"] = "C"
     for host in ASPIRE_HOSTS:
         try:
             res = subprocess.run(
-                ["/usr/bin/lpstat", "-h", host, "-W", "all", "-o", QUEUE_NAME],
+                ["/usr/bin/lpstat", "-h", host, "-W", "all", "-o"],
                 env=env,
                 capture_output=True,
                 text=True,
@@ -155,7 +162,7 @@ def main() -> int:
             save_state(0)
         return 0
 
-    max_job_id = jobs[-1][0]
+    max_job_id = jobs[-1][1]
     last_job_id = load_state()
 
     # Primera ejecución: sembrar el último ID sin notificar el historial antiguo
@@ -168,16 +175,16 @@ def main() -> int:
         save_state(max_job_id)
         return 0
 
-    new_jobs = [job for job in jobs if job[0] > last_job_id]
+    new_jobs = [job for job in jobs if job[1] > last_job_id]
     if not new_jobs:
         return 0
 
-    for job_id, user, size_bytes in new_jobs[-MAX_NOTIFICATIONS_PER_RUN:]:
+    for queue, job_id, user, size_bytes in new_jobs[-MAX_NOTIFICATIONS_PER_RUN:]:
         job_name = fetch_job_name(host, job_id)
         size_label = format_size(size_bytes)
         body = f"{job_name} ({size_label})" if job_name else f"Nuevo trabajo de impresión ({size_label})"
         send_notification(
-            "Brother DCP-T310 · Aspire",
+            queue_title(queue),
             f"Trabajo #{job_id} · {user}",
             body,
             "Glass",
